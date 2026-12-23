@@ -331,37 +331,62 @@ test("an assistant registers itself, a person approves it, and it gets in", asyn
 	const tokens = await raw("POST", "/api/oauth/token", { headers: { "content-type": "application/x-www-form-urlencoded" }, body: form });
 	assert.equal(tokens.status, 200, tokens.text);
 	const list = await api("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }, tokens.body.access_token);
-	assert.ok(list.body.result.tools.some((t) => t.name === "entries_list"));
-	assert.ok(!list.body.result.tools.some((t) => t.name === "entries_create"));
+	assert.deepEqual(list.body.result.tools.map((t) => [t.name, t.annotations.readOnlyHint]), [["codemode", true]]);
+	assert.match(list.body.result.tools[0].description, /entries_list/);
+	assert.doesNotMatch(list.body.result.tools[0].description, /entries_create/);
+	const access = tokens.body.access_token;
+	assert.equal((await api("GET", "/connect/entries/customers", undefined, access)).status, 200);
+	assert.equal((await api("POST", "/connect/entries/customers", { data: { name: "No" } }, access)).status, 403);
+	assert.equal((await api("GET", "/connect/tokens", undefined, access)).status, 404);
+	assert.equal((await api("GET", "/entries/customers", undefined, access)).status, 403);
+	assert.equal((await raw("GET", "/api/connect/entries/customers", { headers: { cookie } })).status, 401);
 });
 
-test("an assistant works over MCP, with plugins' tools running in their sandbox", async () => {
-	const tool = async (name, args) => {
-		const res = await api("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+test("an assistant works over MCP by writing code, with plugins' tools running in their sandbox", async () => {
+	const run = async (code) => {
+		const res = await api("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "codemode", arguments: { code } } });
 		assert.equal(res.status, 200, res.text);
 		assert.ok(res.body.result, res.text);
-		return res.body.result;
+		return { isError: res.body.result.isError === true, text: res.body.result.content[0].text };
 	};
 	const { tools } = (await api("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" })).body.result;
-	for (const name of ["entries_create", "multibanco__create_reference", "telco-lines__set_line_state", "loyalty-period__ending_soon"]) {
-		assert.ok(tools.some((t) => t.name === name), name);
-	}
-
-	const customer = JSON.parse((await tool("entries_create", { collection: "customers", data: { name: "Assistida Lda" } })).content[0].text);
-	const invoice = JSON.parse((await tool("entries_create", { collection: "invoices", customerId: customer.id, data: { number: "FT 77", state: "issued", total: 20 } })).content[0].text);
-	const reference = await tool("multibanco__create_reference", { invoiceId: invoice.id });
-	assert.match(reference.structuredContent?.reference ?? "", /^512\d{6}$/, JSON.stringify(reference));
-	const again = await tool("multibanco__create_reference", { invoiceId: invoice.id });
-	assert.deepEqual(again.structuredContent, reference.structuredContent);
-	const missing = await tool("multibanco__create_reference", { invoiceId: "nope" });
-	assert.equal(missing.isError, true);
-	assert.match(missing.content[0].text, /No such invoice/);
+	assert.deepEqual(tools.map((t) => t.name), ["codemode"]);
+	assert.ok(tools[0].description.length <= 5000, String(tools[0].description.length));
 
 	const soon = new Date(Date.now() - 350 * 86_400_000).toISOString().slice(0, 10);
-	const contract = await tool("entries_create", { collection: "contracts", customerId: customer.id, data: { number: "CT 77", state: "active", start_date: soon, loyalty_months: 12, benefits_value: 120 } });
-	assert.ok(!contract.isError, contract.content[0].text);
-	const ending = await tool("loyalty-period__ending_soon", { days: 60 });
-	assert.ok(ending.structuredContent?.contracts.some((c) => c.customerId === customer.id && c.charge > 0), ending.content[0].text);
+	const worked = await run(`async () => {
+		const customer = await crm.entries_create({ collection: "customers", data: { name: "Assistida Lda" } });
+		const invoice = await crm.entries_create({ collection: "invoices", customerId: customer.id, data: { number: "FT 77", state: "issued", total: 20 } });
+		const first = await crm.multibanco__create_reference({ invoiceId: invoice.id });
+		const again = await crm.multibanco__create_reference({ invoiceId: invoice.id });
+		const missing = await crm.multibanco__create_reference({ invoiceId: "nope" }).catch((e) => e.message);
+		await crm.entries_create({ collection: "contracts", customerId: customer.id, data: { number: "CT 77", state: "active", start_date: "${soon}", loyalty_months: 12, benefits_value: 120 } });
+		const ending = await crm.loyalty_period__ending_soon({ days: 60 });
+		return { first, again, missing, ending: ending.contracts.some((c) => c.customerId === customer.id && c.charge > 0) };
+	}`);
+	assert.ok(!worked.isError, worked.text);
+	const { first, again, missing, ending } = JSON.parse(worked.text);
+	assert.match(first.reference, /^512\d{6}$/);
+	assert.deepEqual(again, first);
+	assert.match(missing, /No such invoice/);
+	assert.ok(ending);
+
+	const described = await run(`return codemode.describe((await codemode.search("line state")).results[0].path)`);
+	assert.match(described.text, /crm\.telco_lines__set_line_state/);
+
+	// Nothing but the CRM is in reach, and bad code only fails itself.
+	// Endless loops are left out: the CPU limit that ends them is Cloudflare's, and workerd alone does not apply it.
+	const [network, syntax, env, big] = await Promise.all([
+		run(`return (await fetch("https://example.com")).status`),
+		run("return ((("),
+		run(`return Object.keys((await import("cloudflare:workers")).env)`),
+		run(`return "x".repeat(100000)`),
+	]);
+	assert.ok(network.isError, network.text);
+	assert.ok(syntax.isError, syntax.text);
+	assert.ok(env.isError || env.text === "[]", env.text);
+	assert.ok(big.text.length < 41_000 && /TRUNCATED/.test(big.text), String(big.text.length));
+	assert.equal((await run("return 1")).text, "1");
 
 	const spec = await api("GET", "/openapi.json");
 	assert.ok(spec.body.components.schemas.services_Create.properties.iccid);

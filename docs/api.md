@@ -10,7 +10,7 @@ A deployment is one business, at its own address, such as `https://crm.example.c
 - Lists return `{ items, total, nextCursor? }`. Pass `cursor` back for the next page; `limit` is 1–100, default 50.
 - Times are ISO 8601 UTC strings. `date` fields are `YYYY-MM-DD`.
 
-- `GET /api/openapi.json` describes all of this to tools; see [OpenAPI](#openapi). AI assistants use [`/api/mcp`](#ai-assistants-mcp).
+- `GET /api/openapi.json` describes all of this to tools; see [OpenAPI](#openapi). AI assistants use [`/api/mcp`](#ai-assistants-mcp), and apps a person lets in use [`/api/connect`](#apps-with-oauth).
 
 ## Roles and token scopes
 
@@ -78,6 +78,7 @@ interface Field {
 | Method | Path | Body | Returns |
 | --- | --- | --- | --- |
 | GET | `/api/schema` | | `{ collections: Collection[] }` |
+| GET | `/api/schema/collections/:slug` | | `Collection & { input }`, where `input` is a JSON Schema of what its entries take |
 | POST | `/api/schema/collections` | `{ slug, label, labelSingular, scope?, description?, icon?, group? }` | `Collection` (scope defaults to `child`; no double underscores in `slug`) |
 | PATCH | `/api/schema/collections/:slug` | any of `label, labelSingular, description, icon, group, titleField, listColumns, layout` | `Collection`. `layout` replaces the whole layout and leaves the schema version, and so every customer's database, alone |
 | DELETE | `/api/schema/collections/:slug` | `?force=1` to delete a collection that has entries | `{ deleted: true }`; 409 `PLUGIN_OWNED` while a plugin that brought it, or added fields to it, is installed |
@@ -255,15 +256,27 @@ interface EmailSettings { ready: boolean; provider: string | null; providers: { 
 
 `POST /api/mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server (Streamable HTTP, without sessions), for Claude, ChatGPT and other assistants. Give the assistant the URL: it finds the rest by itself, registers, and sends the person to the app to approve it. A client that cannot do that takes a token instead, as `Authorization: Bearer crm_…`.
 
-A tool call runs through the API's own router as the token's user, so permissions, validation and hooks are the same. An assistant is only shown the tools its token can use:
+An assistant sees **one tool, `codemode`**, which runs the JavaScript it writes ([Code Mode](https://developers.cloudflare.com/agents/tools/codemode/)). Its description stays under 5,000 characters however many collections and plugins there are; the code finds the rest itself:
 
-| Token | Tools |
+```js
+await codemode.search("overdue invoices");        // { results: [{ path, effect, description }], total }: functions and collections
+await codemode.describe("crm.entries_list");      // TypeScript types of what it takes and answers
+await codemode.describe("collection.invoices");   // the collection's fields, and which can be filtered
+const { items } = await crm.entries_list({ collection: "invoices", filter: { state: "overdue" } });
+return items.map((i) => i.title);
+```
+
+The code runs in a new Worker Loader isolate each time: no network, no bindings, nothing in reach but `crm` and `codemode`. A run may make 200 calls and take 30 seconds (1 second of CPU); its answer is cut at 40,000 characters. A refusal throws an `Error` whose message starts with the API's code. What was changed before an error stays changed, and the answer lists it. Nothing the code does after its answer was given counts.
+
+Each function runs through the API's own router as the token's user, so permissions, validation and hooks are the same. The code only has the functions its token can use:
+
+| Token | Functions of `crm` |
 | --- | --- |
 | `read` | `schema_get`, `search`, `entries_list`, `entries_get`, `entries_alerts`, `customer_timeline`, `dashboard`, `settings_get` |
 | `write` | + `entries_create`, `entries_update`, `entries_trash`, `entries_restore`, and `entries_delete` for managers |
 | `admin` | + `collection_*`, `field_*`, `settings_update`, `users_list`, `plugins_list`, `plugin_*` |
 
-Tokens and invites have no tools on purpose: an assistant cannot hand out access. Tools that delete are marked destructive, so clients ask a person first. Changes carry `via: "mcp"` in their hooks' `origin`, and the audit log shows them as made by the person's assistant.
+Tokens and invites have no functions on purpose: an assistant cannot hand out access. The tool is marked read-only for a `read` connection. For any other it is marked destructive, because the code might delete, so clients ask a person before each run; they see the code, not each change. For a decision on every change, use [`/api/connect`](#apps-with-oauth). A deployment without the `LOADER` binding has nowhere to run code, and lists these functions as separate tools. Changes carry `via: "mcp"` in their hooks' `origin`, and the audit log shows them as made by the person's assistant.
 
 **Connecting (OAuth 2.1).** What an assistant uses, in order:
 
@@ -273,9 +286,9 @@ Tokens and invites have no tools on purpose: an assistant cannot hand out access
 4. `POST /api/oauth/token`: `authorization_code` and `refresh_token`. Access tokens last an hour, and a connection 90 days from its last refresh. Every refresh replaces both tokens; using an old refresh token again ends the connection.
 5. `POST /api/oauth/revoke` (RFC 7009).
 
-These endpoints answer in OAuth's own formats, without the usual envelope. A connection acts as the person, within what they picked, and works only at `/api/mcp`, not in the rest of the API. It is listed with the API tokens (`connection: true`) and revoked there.
+These endpoints answer in OAuth's own formats, without the usual envelope. A connection acts as the person, within what they picked, and works only at `/api/mcp` and under `/api/connect`, not in the rest of the API. It is listed with the API tokens (`connection: true`) and revoked there.
 
-**Tools from plugins.** A plugin offers its private routes as tools in its manifest, and assistants see them as `<pluginId>__<name>` while it is on:
+**Tools from plugins.** A plugin offers its private routes as tools in its manifest, and assistants see them as `<pluginId>__<name>` while it is on (hyphens become `_` in code: `crm.telco_lines__set_line_state`):
 
 ```json
 "routes": [{ "name": "reference", "permission": "entries:write" }],
@@ -287,6 +300,17 @@ These endpoints answer in OAuth's own formats, without the usual envelope. A con
 ```
 
 The route must declare its `permission`, which the tool then needs. The host checks the input against `inputSchema` before the call, and the answer against `outputSchema` when there is one. Schemas may use `type`, `properties`, `required`, `additionalProperties`, `enum`, `items`, `minimum`/`maximum`, `minLength`/`maxLength`, `minItems`/`maxItems` and annotations; a manifest with any other keyword is refused. The checks apply to tool calls: a route called over HTTP checks its own input.
+
+### Apps with OAuth
+
+An app that works for a person, such as the Cloudflare OS gatekeeper, connects the same way as an assistant and then uses the API under `/api/connect`: `/api/connect/entries/customers` is `/api/entries/customers`. It answers only to `Authorization: Bearer`, never to a session, and reaches only `entries`, `search`, `dashboard`, `schema`, `settings` and `tools`. API tokens work there too. Behind Cloudflare Access it is the one path to make public for such apps; the rest of the API stays closed. Its changes carry `via: "connect"` in their hooks' `origin`.
+
+Plugins' tools, for apps that do not speak MCP:
+
+| Method | Path | Returns |
+| --- | --- | --- |
+| GET | `/api/tools` | `{ items: Array<{ name, description, effect: "read" \| "write" \| "destructive", inputSchema, outputSchema \| null }> }`, those you may use |
+| POST | `/api/tools/:name` | the tool's answer. The body is its input, checked against `inputSchema`; 404 `TOOL_NOT_FOUND` for one you may not use |
 
 ## Plugins (admin)
 

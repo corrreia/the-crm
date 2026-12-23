@@ -12,15 +12,23 @@ import type { WorkspaceRuntime } from "../workspace/runtime.js";
 import { isRecord } from "../util.js";
 import { accountRoutes, setupRoutes, signInView, userView } from "./auth.js";
 import { CSRF_HEADER, errorResponse, json, MAX_BODY_BYTES, ok, readBytes, readJson, readText, USER_HEADER } from "./http.js";
-import { handleMcp, type McpHost } from "./mcp.js";
+import { callTool, handleMcp, type McpHost, pluginTools } from "./mcp.js";
 import { authenticateHeader, OAUTH_CORS, oauthConsent, oauthPublic, WELL_KNOWN, wellKnown } from "./oauth.js";
-import { openApiDocument } from "./openapi.js";
+import { inputSchema, openApiDocument } from "./openapi.js";
 
 export const API_BASE = "/api";
 
 export { EMAIL_HEADER, errorResponse, json, USER_HEADER } from "./http.js";
 
 const MCP_PATH = "/api/mcp";
+/**
+ * The API for apps a person let in with OAuth. A path of its own, so that one
+ * behind Cloudflare Access can be opened without the rest. It never reads a
+ * session, and reaches no more than an assistant can: nothing that hands out access.
+ */
+const CONNECT = "connect";
+const CONNECT_PATH = `${API_BASE}/${CONNECT}/`;
+const CONNECT_AREAS = new Set(["entries", "search", "dashboard", "schema", "settings", "tools"]);
 /** What a caller nobody knows yet may send. */
 const MAX_OAUTH_BYTES = 64 * 1024;
 const MAX_PUBLIC_BYTES = 1024 * 1024;
@@ -210,8 +218,8 @@ interface Ctx {
 	principal: Principal | null;
 	/** Path segments after /api. */
 	parts: string[];
-	/** Set when an assistant's tool call makes this request. */
-	via?: "mcp";
+	/** Set when an assistant's tool call makes this request, or it came through /api/connect. */
+	via?: "mcp" | "connect";
 }
 
 function need(ctx: Ctx, permission: Permission): Principal {
@@ -224,8 +232,9 @@ async function authenticate(rt: WorkspaceRuntime, request: Request): Promise<{ p
 		const match = /^Bearer\s+(\S+)$/i.exec(header);
 		if (!match) throw new CrmError("INVALID_TOKEN", "Use Authorization: Bearer <token>", 401);
 		const principal = await rt.auth.authenticate(match[1]!);
-		if (principal.clientId && new URL(request.url).pathname !== MCP_PATH) {
-			throw new CrmError("FORBIDDEN", `An assistant's connection only works at ${MCP_PATH}`, 403);
+		const { pathname } = new URL(request.url);
+		if (principal.clientId && pathname !== MCP_PATH && !pathname.startsWith(CONNECT_PATH)) {
+			throw new CrmError("FORBIDDEN", `This connection only works at ${MCP_PATH} and under ${CONNECT_PATH}`, 403);
 		}
 		return { principal, viaCookie: false };
 	}
@@ -263,6 +272,13 @@ async function handle(rt: WorkspaceRuntime, request: Request, url: URL): Promise
 		if (parts[0] === "oauth" && parts.length === 2) {
 			const response = await oauthPublic(rt, request, url, parts[1], () => readText(request, MAX_OAUTH_BYTES));
 			if (response) return response;
+		}
+
+		if (parts[0] === CONNECT) {
+			if (!request.headers.has("authorization")) throw new CrmError("NOT_AUTHENTICATED", "Use Authorization: Bearer <token>", 401);
+			const { principal } = await authenticate(rt, request);
+			if (!CONNECT_AREAS.has(parts[1] ?? "")) throw new CrmError("NOT_FOUND", `No route ${request.method} ${url.pathname}`, 404);
+			return await route({ rt, request, url, principal, parts: parts.slice(1), via: "connect" });
 		}
 
 		const { principal, viaCookie } = await authenticate(rt, request);
@@ -359,6 +375,8 @@ async function route(ctx: Ctx): Promise<Response> {
 			break;
 		case "schema":
 			return schemaRoutes(ctx);
+		case "tools":
+			return toolRoutes(ctx);
 		case "entries":
 			if (b) return entryRoutes(ctx);
 			break;
@@ -385,6 +403,25 @@ async function route(ctx: Ctx): Promise<Response> {
 	throw notFound(ctx);
 }
 
+/** What plugins offer to assistants, for apps that work through the API. */
+async function toolRoutes(ctx: Ctx): Promise<Response> {
+	const { rt, request, parts } = ctx;
+	const principal = need(ctx, "entries:read");
+	const [, name, more] = parts;
+	const tools = pluginTools(rt).filter((t) => can(principal, t.needs));
+	if (!name && request.method === "GET") {
+		return ok({ items: tools.map((t) => ({ name: t.name, description: t.description, effect: t.kind, inputSchema: t.input, outputSchema: t.output ?? null })) });
+	}
+	if (name && !more && request.method === "POST") {
+		const tool = tools.find((t) => t.name === name);
+		if (!tool) throw new CrmError("TOOL_NOT_FOUND", `No tool ${name}, or you may not use it`, 404);
+		const result = await callTool(tool, await readJson(request), mcpHost(ctx));
+		if (!result.success) throw new CrmError(result.error.code, result.error.message, result.status ?? 400, result.error.details);
+		return ok(result.data);
+	}
+	throw notFound(ctx);
+}
+
 /** Tool calls run through this same router, so a tool can do what its caller could over HTTP, and nothing else. */
 function mcpHost(ctx: Ctx): McpHost {
 	const { rt } = ctx;
@@ -404,7 +441,8 @@ function mcpHost(ctx: Ctx): McpHost {
 				const request = { method: "POST", url: ctx.request.url, headers: { "user-agent": ctx.request.headers.get("user-agent") ?? "" } };
 				return { success: true, data: await rt.plugins.invokeRoute(pluginId, name, { input, request, user: callerOf(principal) }, { public: false, principal }) };
 			} catch (error) {
-				return toErrorResponse(rt, error).json();
+				const response = toErrorResponse(rt, error);
+				return { ...(await response.json()), status: response.status };
 			}
 		},
 	};
@@ -440,6 +478,11 @@ async function schemaRoutes(ctx: Ctx): Promise<Response> {
 		return ok({ collections: rt.schema.list().map(collectionView) });
 	}
 	if (b !== "collections") throw notFound(ctx);
+	if (c && !d && method === "GET") {
+		need(ctx, "entries:read");
+		const def = rt.schema.require(c);
+		return ok({ ...collectionView(def), input: inputSchema(def, "create") });
+	}
 	need(ctx, "schema:manage");
 
 	if (!c && method === "POST") {

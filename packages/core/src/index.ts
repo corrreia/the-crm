@@ -2,6 +2,7 @@ export { WorkspaceRuntime, STORAGE_LIMIT_BYTES, type CustomerClient, type LogEnt
 export { EntryService, type CreateInput, type UpdateInput } from "./workspace/entries.js";
 export { CustomerRuntime, type Related, type CustomerOp, type CustomerRequest, type CustomerResponse, type IndexOp } from "./customer/runtime.js";
 export { handleRequest, json, errorResponse, API_BASE, EMAIL_HEADER, USER_HEADER } from "./api/router.js";
+export type { CodeRunner } from "./api/codemode.js";
 export { WELL_KNOWN } from "./api/oauth.js";
 export { Auth, ROLE, ROLE_NAMES, TOKEN_SCOPES, can, roleLevel, type RoleName, type Principal, type User, type TokenInfo, type Permission } from "./auth/auth.js";
 export type { Door, Person } from "./auth/people.js";

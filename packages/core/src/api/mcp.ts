@@ -5,13 +5,14 @@ import { schemaIssues, type JsonSchema } from "../json-schema.js";
 import { FIELD_TYPES, type CollectionDef } from "../schema/types.js";
 import type { WorkspaceRuntime } from "../workspace/runtime.js";
 import { isRecord } from "../util.js";
+import { CODE_TOOL, codeToolView, runCode } from "./codemode.js";
 import { inputSchema } from "./openapi.js";
 
 /** Newest first; the first is offered to a client asking for one we don't know. */
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BATCH = 20;
 
-type Envelope = { success: true; data: unknown } | { success: false; error: { code: string; message: string; details?: unknown } };
+export type Envelope = { success: true; data: unknown } | { success: false; error: { code: string; message: string; details?: unknown }; status?: number };
 type Args = Record<string, unknown>;
 
 export interface McpHost {
@@ -23,7 +24,7 @@ export interface McpHost {
 	pluginRoute: (pluginId: string, route: string, input: Args) => Promise<Envelope>;
 }
 
-interface Tool {
+export interface Tool {
 	name: string;
 	description: string;
 	needs: Permission;
@@ -301,7 +302,7 @@ export function pluginToolName(pluginId: string, tool: string): string {
 	return `${pluginId}__${tool}`;
 }
 
-function pluginTools(rt: WorkspaceRuntime): Tool[] {
+export function pluginTools(rt: WorkspaceRuntime): Tool[] {
 	return rt.plugins.active().flatMap(({ manifest: m }) =>
 		m.mcp.tools.flatMap((tool): Tool[] => {
 			const route = m.routes.find((r) => r.name === tool.route);
@@ -359,8 +360,18 @@ class RpcError extends Error {
 	}
 }
 
+export async function callTool(tool: Tool, args: unknown, host: McpHost): Promise<Envelope> {
+	const issues = schemaIssues(tool.input, args);
+	if (issues.length) {
+		const { code, message, details } = validationError(issues);
+		return { success: false, error: { code, message, details } };
+	}
+	return tool.run(args as Args, host);
+}
+
 async function dispatch(host: McpHost, method: string, params: Args): Promise<unknown> {
 	const { rt, principal } = host;
+	const runner = rt.codeRunner;
 	// Built per request: collections and plugins change, and a caller only sees what it may use.
 	const tools = () => [...coreTools(rt), ...pluginTools(rt)].filter((t) => can(principal, t.needs));
 	switch (method) {
@@ -370,22 +381,25 @@ async function dispatch(host: McpHost, method: string, params: Args): Promise<un
 				capabilities: { tools: {} },
 				serverInfo: { name: "the-crm", title: rt.workspaceName(), version: "1.0.0" },
 				instructions:
-					"A CRM. Customers are people or companies; what belongs to a customer (contacts, notes and the workspace's other `child` collections) carries its customerId. Call schema_get first: collections and fields differ between workspaces. Changes are live at once and recorded with who made them.",
+					`A CRM. Customers are people or companies; what belongs to a customer (contacts, notes and the workspace's other \`child\` collections) carries its customerId. ${runner ? "Everything is done with the codemode tool, whose description says how" : "Call schema_get first"}: collections and fields differ between workspaces. Changes are live at once and recorded with who made them.`,
 			};
 		case "ping":
 			return {};
 		case "tools/list":
-			return { tools: tools().map(toolView) };
+			return { tools: runner ? [codeToolView(rt, tools())] : tools().map(toolView) };
 		case "tools/call": {
-			const tool = tools().find((t) => t.name === params.name);
-			if (!tool) throw new RpcError(-32602, `Unknown tool: ${String(params.name)}`);
+			const unknown = () => new RpcError(-32602, `Unknown tool: ${String(params.name)}`);
 			const args = params.arguments ?? {};
-			const issues = schemaIssues(tool.input, args);
-			if (issues.length) {
-				const { code, message, details } = validationError(issues);
-				return toolResult(tool, { success: false, error: { code, message, details } });
+			if (runner) {
+				if (params.name !== CODE_TOOL) throw unknown();
+				return runCode(rt, runner, tools(), isRecord(args) ? args.code : undefined, async (name, input) => {
+					const tool = tools().find((t) => t.name === name);
+					return tool ? callTool(tool, input, host) : { success: false, error: { code: "NOT_FOUND", message: `${name} is no longer available` } };
+				});
 			}
-			return toolResult(tool, await tool.run(args as Args, host));
+			const tool = tools().find((t) => t.name === params.name);
+			if (!tool) throw unknown();
+			return toolResult(tool, await callTool(tool, args, host));
 		}
 		default:
 			throw new RpcError(-32601, `Unknown method: ${method}`);
@@ -399,6 +413,9 @@ const rpcError = (id: unknown, code: number, message: string) => ({ jsonrpc: "2.
 /**
  * The Model Context Protocol over Streamable HTTP, without sessions: every
  * request stands alone and is answered with JSON, as EmDash's does.
+ *
+ * Clients get one tool, which runs code. Only a deployment that has nowhere
+ * to run it lists every tool separately.
  */
 export async function handleMcp(host: McpHost, request: Request, text: () => Promise<string>): Promise<Response> {
 	if (request.method !== "POST") return rpc(rpcError(null, -32000, "Use POST: this endpoint keeps no session"), 405, { allow: "POST" });

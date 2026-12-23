@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import type { CodeRunner } from "../api/codemode.js";
 import type { SqlDriver, SqlValue } from "../db/driver.js";
 import type { AuthDatabase, AuthStatement } from "../sign-in/database.js";
 import { BRIDGE_CLIENT_SOURCE } from "../plugins/bridge-client.js";
@@ -116,6 +117,36 @@ export function localSandboxRunner(getManager: () => PluginManager): SandboxRunn
 		async invokeRoute(plugin, route, payload, invocationId, meta) {
 			const mod = await load(plugin.code, plugin.codeHash);
 			return structuredClone(await runRoute(mod.default, route, structuredClone(payload), caller(plugin.manifest.id, invocationId), meta));
+		},
+	};
+}
+
+/** Runs assistants' code in-process, with JSON across the boundary as in the real sandbox. Not isolation: for tests only. */
+export function localCodeRunner(): CodeRunner {
+	const copy = (value: unknown) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+	return {
+		async run(code, namespaces) {
+			const logs: string[] = [];
+			const names = Object.keys(namespaces);
+			const proxies = names.map(
+				(name) =>
+					new Proxy(
+						{},
+						{
+							get: (_, fn) => async (...args: unknown[]) => {
+								const target = namespaces[name]![String(fn)];
+								if (!target) throw new Error(`Tool "${String(fn)}" not found`);
+								return copy(await target(...copy(args)));
+							},
+						},
+					),
+			);
+			try {
+				const run = new Function(...names, "console", `return (async () => {${code}\n})()`);
+				return { result: copy(await run(...proxies, { log: (...a: unknown[]) => logs.push(a.map(String).join(" ")) })), logs };
+			} catch (error) {
+				return { error: error instanceof Error ? error.message : String(error), logs };
+			}
 		},
 	};
 }

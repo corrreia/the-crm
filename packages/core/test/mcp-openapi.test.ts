@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { definePlugin, validateManifest } from "../src/plugins/define.js";
+import { MAX_DESCRIPTION } from "../src/api/codemode.js";
+import { localCodeRunner } from "../src/testing/node-sqlite.js";
 import { createChild, createCustomer, createWorkspace, type TestWorkspace } from "./helpers.js";
 
 const seen: unknown[] = [];
@@ -56,7 +58,7 @@ async function tool(t: TestWorkspace, name: string, args: unknown = {}, token = 
 const scoped = async (t: TestWorkspace, scopes: string[]) => (await t.api("POST", "/tokens", { name: scopes.join(), scopes })).body.data.token as string;
 const names = async (t: TestWorkspace, token?: string) => (await rpc(t, "tools/list", {}, token)).result.tools.map((x: { name: string }) => x.name) as string[];
 
-describe("MCP", () => {
+describe("MCP without a place to run code", () => {
 	it("speaks the protocol without a session, to signed-in callers only", async () => {
 		const t = await createWorkspace();
 		const init = await rpc(t, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
@@ -157,6 +159,138 @@ describe("MCP", () => {
 		expect(check({ destructive: undefined })).toThrow(/destructive/);
 		expect(check({ inputSchema: { type: "string" } })).toThrow(/type "object"/);
 		expect(check({ inputSchema: { type: "object", properties: { a: { type: "string", pattern: "x" } } } })).toThrow(/uses "pattern", which is not supported/);
+	});
+});
+
+describe("Code Mode", () => {
+	const workspace = (catalog = [dunning]) => createWorkspace({ catalog, codeRunner: localCodeRunner() });
+	const run = async (t: TestWorkspace, code: string, token = t.token) => {
+		const { result } = await rpc(t, "tools/call", { name: "codemode", arguments: { code } }, token);
+		const text = result.content[0].text as string;
+		return { isError: result.isError === true, text, data: result.isError ? null : (JSON.parse(text.split("\n\nConsole:")[0]!) as any) };
+	};
+
+	it("offers one tool, whose description stays small in a big workspace", async () => {
+		const t = await workspace();
+		await t.api("POST", "/plugins", { id: "dunning" });
+		for (let i = 0; i < 120; i++) await t.api("POST", "/schema/collections", { slug: `extra_${i}`, label: `Extra things number ${i}`, labelSingular: "Extra" });
+		const { tools } = (await rpc(t, "tools/list")).result;
+		expect(tools.map((x: any) => x.name)).toEqual(["codemode"]);
+		expect(tools[0].description.length).toBeLessThanOrEqual(MAX_DESCRIPTION);
+		for (const text of ["entries_list", "field_delete*", "dunning__remind*", "customers (", "more (codemode.search)"]) expect(tools[0].description).toContain(text);
+		expect((await rpc(t, "tools/call", { name: "entries_list", arguments: { collection: "customers" } })).error!.message).toBe("Unknown tool: entries_list");
+	});
+
+	it("finds functions and collections, and describes them as types", async () => {
+		const t = await workspace();
+		await t.api("PATCH", "/schema/collections/invoices", { label: "Faturação" });
+		const found = await run(t, `return [await codemode.search("faturacao"), await codemode.search("trash")]`);
+		expect(found.data[0].results[0].path).toBe("collection.invoices");
+		expect(found.data[1].results.slice(0, 1)[0]).toMatchObject({ path: "crm.entries_trash", effect: "destructive" });
+		const [list, invoices] = (await run(t, `return await Promise.all(["crm.entries_list", "collection.invoices"].map((p) => codemode.describe(p)))`)).data;
+		expect(list).toContain("crm.entries_list(input: {");
+		expect(list).toContain("Promise<{ items: Entry[]; total: number; nextCursor?: string }>");
+		expect(list).toContain("type Entry = {");
+		expect(invoices).toMatch(/state\??: .*"overdue"/);
+		expect((await run(t, `return codemode.describe("crm.nope")`)).text).toContain('Nothing is called "crm.nope"');
+	});
+
+	it("describes an answer for every function of its own", async () => {
+		const t = await workspace([]);
+		const all = (await run(t, `const { results } = await codemode.search(""); return codemode.describe(results.filter((r) => r.path.startsWith("crm.")).map((r) => r.path))`)).data as string;
+		expect(all).toContain("crm.plugin_uninstall(");
+		expect(all).not.toContain("Promise<unknown>");
+	});
+
+	it("does several things in one run, even filling a collection it just made", async () => {
+		const t = await workspace();
+		await t.api("POST", "/plugins", { id: "dunning" });
+		const out = await run(
+			t,
+			`const c = await crm.entries_create({ collection: "customers", data: { name: "Globex" } });
+			await crm.collection_create({ slug: "visits", label: "Visits", labelSingular: "Visit" });
+			await crm.field_create({ collection: "visits", slug: "place", label: "Place", type: "text" });
+			const v = await crm.entries_create({ collection: "visits", customerId: c.id, data: { place: "Porto" } });
+			const i = await crm.entries_create({ collection: "invoices", customerId: c.id, data: { number: "FT 1", state: "issued", total: 5 } });
+			console.log("made", v.collection);
+			return { place: v.data.place, reminded: await crm.dunning__remind({ invoiceId: i.id }) };`,
+		);
+		expect(out.data).toEqual({ place: "Porto", reminded: { by: "owner@acme.test", invoice: "FT 1" } });
+		expect(out.text).toContain("Console:\nmade visits");
+	});
+
+	it("says what went wrong, and what was already changed", async () => {
+		const t = await workspace();
+		const failed = await run(t, `await crm.entries_create({ collection: "customers", data: { name: "Kept" } }); await crm.entries_create({ collection: "customers", data: {} })`);
+		expect(failed.isError).toBe(true);
+		expect(failed.text).toMatch(/^VALIDATION_ERROR: .*name[^]*Already done, and not undone: crm\.entries_create ×1/);
+		expect((await run(t, `try { await crm.entries_get({ collection: "customers", id: "../../tokens" }) } catch (e) { return e.message }`)).data).toContain("NOT_FOUND");
+		expect((await run(t, "")).text).toContain("code: Required");
+	});
+
+	it("answers related entries where describe says", async () => {
+		const t = await workspace();
+		const customer = await createCustomer(t, { name: "Ana" });
+		const invoice = await createChild(t, "invoices", customer.id, { number: "FT 1", state: "issued", total: 1 });
+		const got = await run(t, `return (await crm.entries_get({ collection: "invoices", id: "${invoice.id}", related: true })).related.customers.items[0].title`);
+		expect(got.data).toBe("Ana");
+	});
+
+	it("gives a connection only what it may use", async () => {
+		const t = await workspace();
+		const read = await scoped(t, ["read"]);
+		const hints = async (token: string) => (await rpc(t, "tools/list", {}, token)).result.tools[0].annotations;
+		expect(await hints(read)).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+		expect(await hints(await scoped(t, ["write"]))).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+		expect((await run(t, `return crm.entries_create({ collection: "customers", data: { name: "No" } })`, read)).isError).toBe(true);
+		expect((await run(t, `return (await codemode.search("create")).results.filter((r) => r.effect === "write")`, read)).data).toEqual([]);
+	});
+
+	it("stops code that calls too often, or goes on after its answer", async () => {
+		const t = await workspace();
+		expect((await run(t, `for (let i = 0; i < 300; i++) await crm.settings_get({})`)).text).toContain("TOO_MANY_CALLS");
+		await run(t, `setTimeout(() => crm.entries_create({ collection: "customers", data: { name: "Late" } }).catch(() => {}), 20); return 1`);
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		expect((await t.api("GET", "/entries/customers?q=late")).body.data.total).toBe(0);
+	});
+});
+
+describe("/api/connect", () => {
+	it("serves the API to tokens, and nothing that hands out access", async () => {
+		const t = await createWorkspace({ catalog: [dunning] });
+		await t.api("POST", "/plugins", { id: "dunning" });
+		seen.length = 0;
+		const made = await t.api("POST", "/connect/entries/customers", { data: { name: "Ana" } });
+		expect(made.status).toBe(201);
+		await t.rt.tick();
+		expect(seen).toEqual([{ source: "api", userId: expect.any(String), via: "connect" }]);
+		expect((await t.api("GET", "/connect/schema/collections/invoices")).body.data).toMatchObject({ slug: "invoices", input: { type: "object" } });
+		for (const path of ["tokens", "users", "invites", "plugins", "app", "account", "email", "mcp", "oauth/authorize", "connect/entries/customers", "%74okens", ""]) {
+			expect(`${path} ${(await t.api("GET", `/connect/${path}`)).status}`).toBe(`${path} 404`);
+		}
+		expect((await t.api("POST", "/connect/tokens", { name: "x", scopes: ["admin"] })).status).toBe(404);
+	});
+
+	it("never takes a session", async () => {
+		const t = await createWorkspace();
+		const headers = { ...t.session(), "x-crm-request": "1" };
+		expect((await t.raw("GET", "/api/entries/customers", { headers })).status).toBe(200);
+		expect((await t.raw("GET", "/api/connect/entries/customers", { headers })).status).toBe(401);
+	});
+
+	it("lists and runs plugins' tools with their checks", async () => {
+		const t = await createWorkspace({ catalog: [dunning] });
+		await t.api("POST", "/plugins", { id: "dunning" });
+		const customer = await createCustomer(t, { name: "Ana" });
+		const invoice = await createChild(t, "invoices", customer.id, { number: "FT 9", state: "issued", total: 10 });
+		const read = await scoped(t, ["read"]);
+		expect((await t.api("GET", "/connect/tools")).body.data.items).toMatchObject([{ name: "dunning__remind", effect: "write", inputSchema: { required: ["invoiceId"] } }]);
+		expect((await t.api("GET", "/connect/tools", undefined, read)).body.data.items).toEqual([]);
+		expect((await t.api("POST", "/connect/tools/dunning__remind", { invoiceId: invoice.id })).body.data).toEqual({ by: "owner@acme.test", invoice: "FT 9" });
+		const refused = async (body: object, token?: string) => { const r = await t.api("POST", "/connect/tools/dunning__remind", body, token); return [r.status, r.body.error.code]; };
+		expect(await refused({})).toEqual([400, "VALIDATION_ERROR"]);
+		expect((await refused({ invoiceId: "none" }))[0]).toBe(404);
+		expect(await refused({ invoiceId: invoice.id }, read)).toEqual([404, "TOOL_NOT_FOUND"]);
 	});
 });
 

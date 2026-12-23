@@ -48,8 +48,8 @@ export function normalizeCapabilities(caps: readonly string[]): PluginCapability
 // ── Hooks ───────────────────────────────────────────────────────────────────
 
 export type Origin =
-	/** `via: "mcp"`: an AI assistant made the change, acting as the user. */
-	| { source: "api"; userId: string | null; via?: "mcp" }
+	/** `via`: something a person let in with OAuth made the change, acting as them: an AI assistant (`mcp`), or an app over /api/connect (`connect`). */
+	| { source: "api"; userId: string | null; via?: "mcp" | "connect" }
 	| { source: "plugin"; pluginId: string }
 	| { source: "system" };
 

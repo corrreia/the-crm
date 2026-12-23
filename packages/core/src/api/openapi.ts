@@ -442,6 +442,16 @@ export function openApiDocument(rt: WorkspaceRuntime, origin: string): Json {
 		data: object({ counts: { type: "object", additionalProperties: { type: "integer" } }, recent: list(ref("EntryRef")) }),
 	});
 
+	// ── Tools ──
+	add("get", "/tools", {
+		id: "tools_list",
+		tag: "Tools",
+		summary: "What plugins offer to assistants, and you may use",
+		needs: "entries:read",
+		data: items(object({ name: str, description: str, effect: { ...str, enum: ["read", "write", "destructive"] }, inputSchema: { type: "object", additionalProperties: true }, outputSchema: orNull({ type: "object", additionalProperties: true }) })),
+	});
+	add("post", "/tools/{name}", { id: "tool_call", tag: "Tools", summary: "Use a plugin's tool", needs: "entries:read", body: { type: "object", additionalProperties: true }, data: {} });
+
 	// ── Schema ──
 	const schemaTag = "Schema";
 	const manage = "schema:manage" as const;
@@ -455,6 +465,7 @@ export function openApiDocument(rt: WorkspaceRuntime, origin: string): Json {
 		data: ref("Collection"),
 		status: 201,
 	});
+	add("get", "/schema/collections/{slug}", { id: "collection_get", tag: schemaTag, summary: "One collection, and what its entries take as a JSON Schema", needs: "entries:read", data: { allOf: [ref("Collection"), object({ input: { type: "object", additionalProperties: true } })] } });
 	add("post", "/schema/collections/order", { id: "collections_order", tag: schemaTag, summary: "Reorder collections", needs: manage, body: object({ slugs: strings }), data: object({ collections: list(ref("Collection")) }) });
 	add("patch", "/schema/collections/{slug}", {
 		id: "collection_update",

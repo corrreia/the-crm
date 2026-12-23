@@ -86,17 +86,20 @@ To offer a provider, register an OAuth app with it whose callback is `https://cr
 1. In Zero Trust, add a self-hosted application for the CRM's address, with a policy for your people. Only allow login methods that prove the email is theirs: the CRM believes the address Access gives.
 2. Set `ACCESS_TEAM_DOMAIN` (`acme.cloudflareaccess.com`) and `ACCESS_AUD` (the application's AUD tag) in `cloudflare.config.ts`, and deploy. With only one of them, nothing works, on purpose.
 3. Assistants, API clients and website forms can't pass Access's sign-in page. For the ones you use, add [public path overrides](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/#make-specific-paths-public); the CRM still checks their tokens:
-   - assistants: `/api/mcp`, `/.well-known/*`, `/api/oauth/register`, `/api/oauth/token`, `/api/oauth/revoke`. The Cloudflare OS gatekeeper for the CRM needs these same five. Never open `/oauth/authorize`, `/api/oauth/authorize` or all of `/api/oauth/*`: that is where the person approving an assistant proves who they are
+   - assistants: `/api/mcp`, `/.well-known/*`, `/api/oauth/register`, `/api/oauth/token`, `/api/oauth/revoke`. 
+   - apps with OAuth, such as the Cloudflare OS gatekeeper: `/api/connect/*`, and the same ones except `/api/mcp`. It takes tokens only, never a session
+   - never open `/oauth/authorize`, `/api/oauth/authorize` or all of `/api/oauth/*`: that is where the person approving an assistant proves who they are
    - a plugin's public route: `/api/plugins/<id>/routes/<route>`
    - API clients: better a service token of Access's, sent along with the CRM's own. A path made public stops working in the app, which needs Access's word on every request.
 
-The assistants' paths can be a second application, a Bypass for everyone on those five and nothing else. A more specific path wins, so the first one needs no change:
+The assistants' paths can be a second application, a Bypass for everyone on those paths and nothing else. A more specific path wins, so the first one needs no change:
 
 ```sh
 npx cf zero-trust access applications create --body '{
-  "type": "self_hosted", "name": "CRM - assistants (MCP)", "domain": "crm.example.com/api/mcp", "app_launcher_visible": false,
+  "type": "self_hosted", "name": "CRM - assistants and apps", "domain": "crm.example.com/api/mcp", "app_launcher_visible": false,
   "destinations": [
     { "type": "public", "uri": "crm.example.com/api/mcp" },
+    { "type": "public", "uri": "crm.example.com/api/connect/*" },
     { "type": "public", "uri": "crm.example.com/.well-known/*" },
     { "type": "public", "uri": "crm.example.com/api/oauth/register" },
     { "type": "public", "uri": "crm.example.com/api/oauth/token" },
@@ -118,7 +121,7 @@ Email leaves through [Cloudflare Email Sending](https://developers.cloudflare.co
 
 ## The API
 
-JSON over HTTP, with Bearer tokens. [docs/api.md](docs/api.md) has every endpoint, and `/api/openapi.json` describes the workspace's own collections and fields to tools. AI assistants connect to `/api/mcp`: they register themselves and a person approves them in the app.
+JSON over HTTP, with Bearer tokens. [docs/api.md](docs/api.md) has every endpoint, and `/api/openapi.json` describes the workspace's own collections and fields to tools. AI assistants connect to `/api/mcp`, where they write code against the CRM (Code Mode): they register themselves and a person approves them in the app.
 
 ```sh
 T=crm_…; A=http://localhost:8787/api

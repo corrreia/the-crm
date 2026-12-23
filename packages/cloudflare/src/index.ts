@@ -18,13 +18,14 @@ import {
 } from "@the-crm/core";
 import { AUTH_PATH, createAccessSignIn, createSignIn, type Door, endSessions, type Person, type Session, type SignIn, type SignInProvider } from "@the-crm/core/sign-in";
 import { durableObjectDriver } from "./do-driver.js";
+import { WorkerLoaderCode } from "./sandbox/code.js";
 import { WorkerLoaderSandbox, type BridgeProps, type WorkerLoaderLimits } from "./sandbox/runner.js";
 
 export { durableObjectDriver } from "./do-driver.js";
 export { WorkerLoaderSandbox } from "./sandbox/runner.js";
 
 export interface CrmEnv {
-	/** Worker Loader binding. Without it, only native plugins run. */
+	/** Worker Loader binding. Without it, only native plugins run, and assistants get every tool separately instead of code. */
 	LOADER?: unknown;
 	/** People's sessions, passkeys and linked accounts. */
 	AUTH_DB: D1Database;
@@ -167,6 +168,7 @@ export function createCrm<Env extends CrmEnv = CrmEnv>(config: CrmConfig<Env> = 
 					(props: BridgeProps) => (workerExports as unknown as { PluginBridge: (o: { props: BridgeProps }) => unknown }).PluginBridge({ props }),
 					config.sandboxLimits,
 				),
+				codeRunner: WorkerLoaderCode.fromEnv(this.env),
 				encryptionKey: this.env.ENCRYPTION_KEY,
 				email: cloudflareEmail(this.env),
 				providers: providersOf(this.env).map(({ id, label }) => ({ id, label })),

@@ -11,6 +11,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@cloudflare/codemode": "0.5.11",
     "@the-crm/core": "workspace:*"
   },
   "devDependencies": {

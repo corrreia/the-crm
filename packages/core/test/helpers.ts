@@ -22,7 +22,7 @@ export interface TestWorkspace {
 export const ORIGIN = "https://crm.acme.test";
 
 export async function createWorkspace(
-	opts: { catalog?: CatalogEntry[]; sandbox?: boolean; fetch?: typeof fetch; template?: string; templates?: WorkspaceTemplate[]; encryptionKey?: string; provisioned?: boolean } & Pick<WorkspaceOptions, "email" | "providers" | "endSessions" | "access"> = {},
+	opts: { catalog?: CatalogEntry[]; sandbox?: boolean; fetch?: typeof fetch; template?: string; templates?: WorkspaceTemplate[]; encryptionKey?: string; provisioned?: boolean } & Pick<WorkspaceOptions, "codeRunner" | "email" | "providers" | "endSessions" | "access"> = {},
 ): Promise<TestWorkspace> {
 	const logs: LogEntry[] = [];
 	const clock = { now: Date.parse("2026-06-01T10:00:00Z") };
@@ -34,6 +34,7 @@ export async function createWorkspace(
 		catalog: opts.catalog ?? [],
 		templates: opts.templates,
 		sandbox: opts.sandbox === false ? null : localSandboxRunner(() => rt.plugins),
+		codeRunner: opts.codeRunner,
 		encryptionKey: opts.encryptionKey ?? `crm_enc_v1_${"A".repeat(43)}`,
 		email: opts.email,
 		providers: opts.providers,

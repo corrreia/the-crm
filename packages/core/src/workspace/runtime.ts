@@ -1,3 +1,4 @@
+import type { CodeRunner } from "../api/codemode.js";
 import { Auth, ROLE, type User } from "../auth/auth.js";
 import { RateLimiter } from "../auth/limiter.js";
 import { OAuth } from "../auth/oauth.js";
@@ -41,6 +42,8 @@ export interface WorkspaceOptions {
 	templates?: WorkspaceTemplate[];
 	/** Runs sandboxed plugins. Without one, only native plugins can be installed. */
 	sandbox?: SandboxRunner | null;
+	/** Runs the code assistants write. Without one, they get every tool separately. */
+	codeRunner?: CodeRunner | null;
 	/** Encrypts plugins' secret settings: `crm_enc_v1_…`, or several, comma-separated, newest first. */
 	encryptionKey?: string;
 	/** The deployment's way to send email. Without one, a plugin has to. */
@@ -92,6 +95,7 @@ export class WorkspaceRuntime {
 	readonly mailer: Mailer;
 	readonly plugins: PluginManager;
 	readonly secrets: SecretBox;
+	readonly codeRunner: CodeRunner | null;
 	readonly templates: WorkspaceTemplate[];
 	readonly outbox: Outbox;
 	readonly entries: EntryService;
@@ -121,6 +125,7 @@ export class WorkspaceRuntime {
 		this.mailer = new Mailer(this, options.email ?? null);
 		this.templates = options.templates ?? TEMPLATES;
 		this.plugins = new PluginManager(this, options.catalog ?? [], options.sandbox ?? null);
+		this.codeRunner = options.codeRunner ?? null;
 		this.outbox = new Outbox(this);
 		this.entries = new EntryService(this);
 		// A migration can change the schema; the directory's tables must follow before anything reads them.

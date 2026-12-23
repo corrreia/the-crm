@@ -1,0 +1,24 @@
+{
+  "name": "@the-crm/plugin-cli",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "crm-plugin": "./bin/crm-plugin.js"
+  },
+  "exports": {
+    ".": "./src/build.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@the-crm/core": "workspace:*",
+    "esbuild": "^0.28.0",
+    "tsx": "^4.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

@@ -1,0 +1,84 @@
+{
+	"id": "lead-scoring",
+	"name": "Lead scoring",
+	"description": "Scores leads 0–100 from fit and engagement, keeps a Lead score field on each customer, and shows why on the customer's page.",
+	"author": "the-crm",
+	"capabilities": [
+		"entries:write",
+		"schema:write"
+	],
+	"storage": {
+		"scores": {
+			"indexes": [
+				"score"
+			]
+		}
+	},
+	"settings": {
+		"freeDomains": {
+			"type": "string",
+			"label": "Free email domains",
+			"default": "gmail.com, yahoo.com, hotmail.com, outlook.com, icloud.com, proton.me"
+		}
+	},
+	"hooks": [
+		{
+			"name": "entry:beforeSave",
+			"priority": 200
+		},
+		"entry:afterSave"
+	],
+	"routes": [
+		"admin"
+	],
+	"admin": {
+		"pages": [
+			{
+				"path": "/",
+				"label": "Lead scores",
+				"icon": "ChartBar"
+			}
+		],
+		"widgets": [
+			{
+				"id": "hot",
+				"title": "Hottest leads",
+				"size": "third"
+			}
+		],
+		"panels": [
+			{
+				"id": "score",
+				"title": "Lead score",
+				"collections": [
+					"customers"
+				]
+			}
+		],
+		"actions": [
+			{
+				"id": "rescore",
+				"label": "Recalculate score",
+				"icon": "ArrowsClockwise",
+				"collections": [
+					"customers"
+				]
+			}
+		]
+	},
+	"schema": {
+		"fields": {
+			"customers": [
+				{
+					"slug": "lead_score",
+					"label": "Lead score",
+					"type": "integer",
+					"min": 0,
+					"max": 100,
+					"indexed": true,
+					"description": "Kept up to date by the Lead scoring plugin."
+				}
+			]
+		}
+	}
+}

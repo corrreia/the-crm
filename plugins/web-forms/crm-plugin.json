@@ -1,0 +1,62 @@
+{
+	"id": "web-forms",
+	"name": "Web forms",
+	"description": "A public endpoint your website's forms post to. Finds or creates the customer and logs the message as a note.",
+	"author": "the-crm",
+	"capabilities": [
+		"entries:write"
+	],
+	"storage": {
+		"submissions": {
+			"indexes": [
+				"at",
+				"email"
+			]
+		}
+	},
+	"settings": {
+		"lifecycle": {
+			"type": "select",
+			"label": "Lifecycle for new customers",
+			"default": "lead",
+			"options": [
+				{
+					"value": "lead",
+					"label": "Lead"
+				},
+				{
+					"value": "active",
+					"label": "Active"
+				}
+			]
+		},
+		"redirect": {
+			"type": "string",
+			"label": "Redirect after submit",
+			"description": "Optional URL to send browsers to after an HTML form post"
+		}
+	},
+	"routes": [
+		{
+			"name": "submit",
+			"public": true
+		},
+		"admin"
+	],
+	"admin": {
+		"pages": [
+			{
+				"path": "/",
+				"label": "Web forms",
+				"icon": "Tray"
+			}
+		],
+		"widgets": [
+			{
+				"id": "recent",
+				"title": "Form submissions",
+				"size": "third"
+			}
+		]
+	}
+}

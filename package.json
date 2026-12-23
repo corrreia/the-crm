@@ -1,0 +1,15 @@
+{
+  "name": "the-crm",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:plugins": "pnpm -r --filter './plugins/*' build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "dev": "pnpm --filter @the-crm/server dev",
+    "build:admin": "pnpm --filter @the-crm/admin-app build",
+    "build": "pnpm run build:plugins && pnpm run build:admin"
+  },
+  "packageManager": "pnpm@10.33.0"
+}

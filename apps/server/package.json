@@ -1,0 +1,37 @@
+{
+  "name": "@the-crm/server",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm -w run build && cf dev",
+    "deploy": "pnpm -w run build && cf deploy",
+    "typecheck": "tsc -p .",
+    "e2e": "pnpm -w run build && node --test test/"
+  },
+  "dependencies": {
+    "@the-crm/cloudflare": "workspace:*",
+    "@the-crm/core": "workspace:*",
+    "@the-crm/plugin-audit-log": "workspace:*",
+    "@the-crm/plugin-follow-ups": "workspace:*",
+    "@the-crm/plugin-lead-scoring": "workspace:*",
+    "@the-crm/plugin-loyalty-period": "workspace:*",
+    "@the-crm/plugin-multibanco": "workspace:*",
+    "@the-crm/plugin-network-outages": "workspace:*",
+    "@the-crm/plugin-number-portability": "workspace:*",
+    "@the-crm/plugin-pt-validation": "workspace:*",
+    "@the-crm/plugin-resend": "workspace:*",
+    "@the-crm/plugin-support-tickets": "workspace:*",
+    "@the-crm/plugin-telco-lines": "workspace:*",
+    "@the-crm/plugin-web-forms": "workspace:*",
+    "@the-crm/plugin-webhooks": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@faker-js/faker": "^10.6.0",
+    "cf": "^1.2.0",
+    "typescript": "^5.9.0",
+    "wrangler": "^4.176.0"
+  }
+}

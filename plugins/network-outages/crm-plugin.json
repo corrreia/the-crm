@@ -1,0 +1,141 @@
+{
+	"id": "network-outages",
+	"name": "Network outages",
+	"description": "Keeps a list of network outages by postal code, and warns on a customer's page when one affects where they live, so agents know before the customer explains.",
+	"author": "the-crm",
+	"capabilities": [
+		"entries:write",
+		"schema:write"
+	],
+	"schema": {
+		"collections": [
+			{
+				"slug": "outages",
+				"label": "Outages",
+				"labelSingular": "Outage",
+				"description": "Network incidents and the postal codes they affect.",
+				"icon": "CellTower",
+				"scope": "global",
+				"group": "Telecom",
+				"titleField": "title",
+				"listColumns": [
+					"state",
+					"area",
+					"started_at",
+					"eta"
+				],
+				"fields": [
+					{
+						"slug": "title",
+						"label": "Title",
+						"type": "text",
+						"required": true,
+						"searchable": true,
+						"max": 200
+					},
+					{
+						"slug": "state",
+						"label": "State",
+						"type": "select",
+						"options": [
+							"active",
+							"resolved"
+						],
+						"required": true,
+						"indexed": true,
+						"defaultValue": "active"
+					},
+					{
+						"slug": "area",
+						"label": "Area",
+						"type": "text",
+						"searchable": true,
+						"indexed": true,
+						"max": 200
+					},
+					{
+						"slug": "postal_prefixes",
+						"label": "Postal codes",
+						"type": "text",
+						"required": true,
+						"max": 1000,
+						"description": "The first four digits of each postal code affected, separated by commas: 1050, 1069."
+					},
+					{
+						"slug": "services",
+						"label": "Services affected",
+						"type": "multiSelect",
+						"options": [
+							"mobile",
+							"fiber",
+							"fixed_voice",
+							"tv"
+						]
+					},
+					{
+						"slug": "started_at",
+						"label": "Started",
+						"type": "datetime",
+						"indexed": true
+					},
+					{
+						"slug": "eta",
+						"label": "Expected fix",
+						"type": "datetime",
+						"indexed": true
+					},
+					{
+						"slug": "resolved_at",
+						"label": "Resolved",
+						"type": "datetime"
+					},
+					{
+						"slug": "details",
+						"label": "Details",
+						"type": "longText",
+						"searchable": true
+					}
+				]
+			}
+		]
+	},
+	"hooks": [
+		"entry:beforeSave"
+	],
+	"routes": [
+		"admin"
+	],
+	"admin": {
+		"widgets": [
+			{
+				"id": "active",
+				"title": "Network",
+				"size": "third"
+			}
+		],
+		"panels": [
+			{
+				"id": "status",
+				"title": "Network status",
+				"collections": [
+					"customers"
+				]
+			}
+		],
+		"actions": [
+			{
+				"id": "resolve",
+				"label": "Mark resolved",
+				"icon": "CheckSquare",
+				"collections": [
+					"outages"
+				]
+			}
+		],
+		"alerts": {
+			"collections": [
+				"customers"
+			]
+		}
+	}
+}

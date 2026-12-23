@@ -1,0 +1,175 @@
+{
+	"id": "number-portability",
+	"name": "Number portability",
+	"description": "Tracks numbers a customer brings from another operator, from request to porting window, and adds the line to their services when the port completes.",
+	"author": "the-crm",
+	"capabilities": [
+		"entries:write",
+		"schema:write"
+	],
+	"schema": {
+		"collections": [
+			{
+				"slug": "port_requests",
+				"label": "Portability requests",
+				"labelSingular": "Portability request",
+				"description": "Numbers moving to us from another operator.",
+				"icon": "ArrowsLeftRight",
+				"scope": "child",
+				"group": "Telecom",
+				"titleField": "number",
+				"listColumns": [
+					"donor",
+					"state",
+					"window_at"
+				],
+				"fields": [
+					{
+						"slug": "number",
+						"label": "Number",
+						"type": "text",
+						"required": true,
+						"searchable": true,
+						"indexed": true,
+						"max": 20
+					},
+					{
+						"slug": "kind",
+						"label": "Type",
+						"type": "select",
+						"options": [
+							"mobile",
+							"fixed_voice"
+						],
+						"required": true,
+						"defaultValue": "mobile"
+					},
+					{
+						"slug": "donor",
+						"label": "Donor operator",
+						"type": "select",
+						"options": [
+							"NOS",
+							"Vodafone",
+							"DIGI",
+							"NOWO",
+							"Lycamobile",
+							"Other"
+						],
+						"required": true,
+						"indexed": true
+					},
+					{
+						"slug": "donor_account",
+						"label": "Account number at the donor",
+						"type": "text",
+						"max": 50
+					},
+					{
+						"slug": "state",
+						"label": "State",
+						"type": "select",
+						"options": [
+							"requested",
+							"validated",
+							"scheduled",
+							"completed",
+							"rejected",
+							"cancelled"
+						],
+						"required": true,
+						"indexed": true,
+						"defaultValue": "requested"
+					},
+					{
+						"slug": "requested_at",
+						"label": "Requested",
+						"type": "datetime",
+						"indexed": true
+					},
+					{
+						"slug": "window_at",
+						"label": "Porting window",
+						"type": "datetime",
+						"indexed": true
+					},
+					{
+						"slug": "completed_at",
+						"label": "Completed",
+						"type": "datetime"
+					},
+					{
+						"slug": "rejection_reason",
+						"label": "Rejection reason",
+						"type": "text",
+						"max": 300
+					}
+				]
+			}
+		]
+	},
+	"settings": {
+		"windowHour": {
+			"type": "number",
+			"label": "Porting window starts at (UTC hour)",
+			"default": 6,
+			"min": 0,
+			"max": 23
+		},
+		"defaultTariff": {
+			"type": "string",
+			"label": "Tariff for ported lines",
+			"default": "Unlimited 30GB"
+		}
+	},
+	"hooks": [
+		"entry:beforeSave",
+		"entry:afterSave"
+	],
+	"routes": [
+		"admin"
+	],
+	"admin": {
+		"widgets": [
+			{
+				"id": "pipeline",
+				"title": "Port-ins in progress",
+				"size": "third"
+			}
+		],
+		"panels": [
+			{
+				"id": "ports",
+				"title": "Portability",
+				"collections": [
+					"customers"
+				]
+			}
+		],
+		"actions": [
+			{
+				"id": "advance",
+				"label": "Next step",
+				"icon": "ArrowsLeftRight",
+				"collections": [
+					"port_requests"
+				]
+			},
+			{
+				"id": "reject",
+				"label": "Reject",
+				"icon": "Warning",
+				"collections": [
+					"port_requests"
+				],
+				"danger": true,
+				"confirm": "The donor operator refused the request. The customer keeps their number there."
+			}
+		],
+		"alerts": {
+			"collections": [
+				"customers"
+			]
+		}
+	}
+}

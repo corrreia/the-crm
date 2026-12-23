@@ -1,0 +1,214 @@
+{
+	"id": "telco-lines",
+	"name": "Lines & services",
+	"description": "Adds a Services collection for each customer's mobile lines, fiber, fixed voice and TV, checks numbers and SIM cards on save, and lets agents suspend and reactivate a line.",
+	"author": "the-crm",
+	"capabilities": [
+		"entries:write",
+		"schema:write"
+	],
+	"schema": {
+		"collections": [
+			{
+				"slug": "services",
+				"label": "Services",
+				"labelSingular": "Service",
+				"description": "Mobile lines, fiber, fixed voice and TV, one entry per line or access.",
+				"icon": "SimCard",
+				"scope": "child",
+				"group": "Telecom",
+				"titleField": "number",
+				"listColumns": [
+					"kind",
+					"state",
+					"tariff",
+					"monthly_fee"
+				],
+				"fields": [
+					{
+						"slug": "number",
+						"label": "Number or access ID",
+						"type": "text",
+						"required": true,
+						"searchable": true,
+						"indexed": true,
+						"max": 40,
+						"description": "The phone number for mobile and fixed voice; the access ID for fiber and TV."
+					},
+					{
+						"slug": "kind",
+						"label": "Type",
+						"type": "select",
+						"options": [
+							"mobile",
+							"fiber",
+							"fixed_voice",
+							"tv"
+						],
+						"required": true,
+						"indexed": true
+					},
+					{
+						"slug": "state",
+						"label": "State",
+						"type": "select",
+						"options": [
+							"pending",
+							"active",
+							"suspended",
+							"ported_out",
+							"terminated"
+						],
+						"required": true,
+						"indexed": true,
+						"defaultValue": "pending"
+					},
+					{
+						"slug": "tariff",
+						"label": "Tariff",
+						"type": "text",
+						"indexed": true,
+						"max": 100
+					},
+					{
+						"slug": "monthly_fee",
+						"label": "Monthly fee",
+						"type": "money",
+						"indexed": true,
+						"min": 0
+					},
+					{
+						"slug": "data_gb",
+						"label": "Data allowance (GB)",
+						"type": "integer",
+						"min": 0
+					},
+					{
+						"slug": "iccid",
+						"label": "SIM ICCID",
+						"type": "text",
+						"searchable": true,
+						"max": 22
+					},
+					{
+						"slug": "installation_address",
+						"label": "Installation address",
+						"type": "text",
+						"max": 300
+					},
+					{
+						"slug": "activated_at",
+						"label": "Activated",
+						"type": "date",
+						"indexed": true
+					},
+					{
+						"slug": "suspended_reason",
+						"label": "Suspension reason",
+						"type": "select",
+						"options": [
+							"non_payment",
+							"lost_or_stolen",
+							"customer_request",
+							"fraud"
+						]
+					}
+				]
+			}
+		]
+	},
+	"hooks": [
+		"entry:beforeSave"
+	],
+	"routes": [
+		"admin",
+		{
+			"name": "line-state",
+			"permission": "entries:write"
+		}
+	],
+	"admin": {
+		"widgets": [
+			{
+				"id": "lines",
+				"title": "Active services",
+				"size": "third"
+			}
+		],
+		"panels": [
+			{
+				"id": "lines",
+				"title": "Lines & services",
+				"collections": [
+					"customers"
+				]
+			}
+		],
+		"actions": [
+			{
+				"id": "suspend",
+				"label": "Suspend",
+				"icon": "Warning",
+				"collections": [
+					"services"
+				],
+				"danger": true,
+				"confirm": "Calls, SMS and data stop on this line until it is reactivated."
+			},
+			{
+				"id": "reactivate",
+				"label": "Reactivate",
+				"icon": "ArrowsClockwise",
+				"collections": [
+					"services"
+				]
+			}
+		],
+		"alerts": {
+			"collections": [
+				"customers"
+			]
+		}
+	},
+	"mcp": {
+		"tools": [
+			{
+				"name": "set_line_state",
+				"route": "line-state",
+				"destructive": true,
+				"description": "Suspend or reactivate one of a customer's lines. Suspending cuts the service.",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"serviceId": {
+							"type": "string",
+							"description": "Id of an entry of services"
+						},
+						"state": {
+							"type": "string",
+							"enum": [
+								"active",
+								"suspended"
+							]
+						},
+						"reason": {
+							"type": "string",
+							"enum": [
+								"non_payment",
+								"lost_or_stolen",
+								"customer_request",
+								"fraud"
+							],
+							"description": "Why it is suspended"
+						}
+					},
+					"required": [
+						"serviceId",
+						"state"
+					],
+					"additionalProperties": false
+				}
+			}
+		]
+	}
+}

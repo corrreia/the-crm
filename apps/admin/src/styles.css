@@ -1,0 +1,36 @@
+@source "../node_modules/@cloudflare/kumo/dist/**/*.{js,jsx,ts,tsx}";
+@source "../../../packages/blocks/src/**/*.{ts,tsx}";
+@source "./**/*.{ts,tsx}";
+@import "@cloudflare/kumo/styles";
+@import "tailwindcss";
+
+:root {
+	font-family: "Noto Sans Variable", ui-sans-serif, system-ui, sans-serif;
+	font-feature-settings: "tnum" 0;
+	-webkit-font-smoothing: antialiased;
+}
+
+html,
+body,
+#root {
+	height: 100%;
+}
+
+body {
+	margin: 0;
+	background: var(--color-kumo-canvas, Canvas);
+}
+
+.tabular {
+	font-variant-numeric: tabular-nums;
+}
+
+/* Search snippets come from the server already escaped, with matches in <mark>. */
+.snippet mark {
+	background: transparent;
+	color: inherit;
+	font-weight: 600;
+	text-decoration: underline;
+	text-decoration-color: var(--color-kumo-brand, currentColor);
+	text-underline-offset: 2px;
+}

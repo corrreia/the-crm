@@ -1,0 +1,8 @@
+node_modules
+.wrangler
+dist
+*.log
+.dev.vars
+.cloudflare*
+apps/server/public
+apps/server/.seed-*.json

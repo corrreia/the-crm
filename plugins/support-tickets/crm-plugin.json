@@ -1,0 +1,118 @@
+{
+	"id": "support-tickets",
+	"name": "Support tickets",
+	"description": "Adds a Tickets collection to each customer, a Support panel on the customer's page to open and close them, and a Close action on each ticket.",
+	"author": "the-crm",
+	"capabilities": [
+		"entries:write",
+		"schema:write"
+	],
+	"schema": {
+		"collections": [
+			{
+				"slug": "tickets",
+				"label": "Tickets",
+				"labelSingular": "Ticket",
+				"description": "Support requests from customers.",
+				"icon": "Lifebuoy",
+				"scope": "child",
+				"group": "Support",
+				"titleField": "subject",
+				"listColumns": [
+					"state",
+					"priority",
+					"opened_at"
+				],
+				"fields": [
+					{
+						"slug": "subject",
+						"label": "Subject",
+						"type": "text",
+						"required": true,
+						"searchable": true,
+						"max": 200
+					},
+					{
+						"slug": "state",
+						"label": "State",
+						"type": "select",
+						"options": [
+							"open",
+							"waiting",
+							"closed"
+						],
+						"required": true,
+						"indexed": true,
+						"defaultValue": "open"
+					},
+					{
+						"slug": "priority",
+						"label": "Priority",
+						"type": "select",
+						"options": [
+							"low",
+							"normal",
+							"high"
+						],
+						"indexed": true,
+						"defaultValue": "normal"
+					},
+					{
+						"slug": "opened_at",
+						"label": "Opened",
+						"type": "datetime",
+						"indexed": true
+					},
+					{
+						"slug": "closed_at",
+						"label": "Closed",
+						"type": "datetime"
+					},
+					{
+						"slug": "details",
+						"label": "Details",
+						"type": "longText",
+						"searchable": true
+					}
+				]
+			}
+		]
+	},
+	"routes": [
+		"admin"
+	],
+	"admin": {
+		"panels": [
+			{
+				"id": "support",
+				"title": "Support",
+				"collections": [
+					"customers"
+				]
+			}
+		],
+		"actions": [
+			{
+				"id": "close",
+				"label": "Close ticket",
+				"icon": "CheckSquare",
+				"collections": [
+					"tickets"
+				]
+			},
+			{
+				"id": "reopen",
+				"label": "Reopen",
+				"icon": "ArrowsClockwise",
+				"collections": [
+					"tickets"
+				]
+			}
+		],
+		"alerts": {
+			"collections": [
+				"customers"
+			]
+		}
+	}
+}

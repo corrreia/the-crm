@@ -1,0 +1,11 @@
+{
+	"id": "pt-validation",
+	"name": "Portuguese data checks",
+	"description": "Checks Portuguese tax numbers (NIF) by their check digit and tidies postal codes and phone numbers when customers and contacts are saved.",
+	"author": "the-crm",
+	"capabilities": ["entries:write"],
+	"settings": {
+		"strictNif": { "type": "boolean", "label": "Refuse a customer with an invalid NIF", "description": "Off: the NIF is saved as typed.", "default": true }
+	},
+	"hooks": [{ "name": "entry:beforeSave", "priority": 50 }]
+}

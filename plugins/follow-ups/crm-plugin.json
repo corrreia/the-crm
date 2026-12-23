@@ -1,0 +1,15 @@
+{
+	"id": "follow-ups",
+	"name": "Renewal follow-ups",
+	"description": "Every morning, finds contracts that end soon and adds a follow-up note to the customer, once per contract.",
+	"author": "the-crm",
+	"capabilities": ["entries:write"],
+	"storage": { "flagged": { "indexes": ["at"] }, "runs": { "indexes": ["at"] } },
+	"settings": {
+		"daysAhead": { "type": "number", "label": "Flag contracts ending within (days)", "default": 30, "min": 1, "max": 365 },
+		"hourUtc": { "type": "number", "label": "Run at (UTC hour)", "default": 8, "min": 0, "max": 23 }
+	},
+	"hooks": ["plugin:activate", { "name": "cron", "timeout": 30000 }],
+	"routes": [{ "name": "run", "permission": "entries:write" }, "admin"],
+	"admin": { "widgets": [{ "id": "last-run", "title": "Renewals", "size": "third" }] }
+}

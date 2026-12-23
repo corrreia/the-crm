@@ -1,0 +1,64 @@
+{
+	"id": "webhooks",
+	"name": "Webhooks",
+	"description": "POST signed JSON to your endpoint when customers, contracts, invoices or anything else changes.",
+	"author": "the-crm",
+	"capabilities": [
+		"entries:read",
+		"network:request:unrestricted"
+	],
+	"storage": {
+		"deliveries": {
+			"indexes": [
+				"at",
+				"status"
+			]
+		}
+	},
+	"settings": {
+		"url": {
+			"type": "string",
+			"label": "Endpoint URL",
+			"description": "https:// URL that receives the events"
+		},
+		"secret": {
+			"type": "secret",
+			"label": "Signing secret",
+			"description": "Signs each body as X-CRM-Signature: sha256=<hex HMAC>"
+		},
+		"objects": {
+			"type": "string",
+			"label": "Collections",
+			"description": "Comma-separated collection slugs; empty for all"
+		}
+	},
+	"hooks": [
+		{
+			"name": "entry:afterSave",
+			"timeout": 10000
+		},
+		{
+			"name": "entry:afterDelete",
+			"timeout": 10000
+		}
+	],
+	"routes": [
+		"admin"
+	],
+	"admin": {
+		"pages": [
+			{
+				"path": "/",
+				"label": "Webhooks",
+				"icon": "PaperPlaneTilt"
+			}
+		],
+		"widgets": [
+			{
+				"id": "status",
+				"title": "Webhooks",
+				"size": "third"
+			}
+		]
+	}
+}

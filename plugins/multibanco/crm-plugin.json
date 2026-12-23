@@ -1,0 +1,167 @@
+{
+	"id": "multibanco",
+	"name": "Multibanco & collections",
+	"description": "Generates Multibanco payment references for invoices, marks unpaid invoices overdue every morning, and can suspend a customer's lines after too long overdue, then reactivate them when the invoice is paid.",
+	"author": "the-crm",
+	"capabilities": [
+		"entries:write",
+		"schema:write"
+	],
+	"schema": {
+		"fields": {
+			"invoices": [
+				{
+					"slug": "mb_entity",
+					"label": "MB entity",
+					"type": "text",
+					"max": 5
+				},
+				{
+					"slug": "mb_reference",
+					"label": "MB reference",
+					"type": "text",
+					"searchable": true,
+					"indexed": true,
+					"max": 9
+				}
+			]
+		}
+	},
+	"settings": {
+		"entity": {
+			"type": "string",
+			"label": "Multibanco entity (5 digits)",
+			"default": "21734"
+		},
+		"subEntity": {
+			"type": "string",
+			"label": "Sub-entity (3 digits)",
+			"default": "512"
+		},
+		"suspendAfterDays": {
+			"type": "number",
+			"label": "Suspend lines this many days overdue (0: never)",
+			"default": 0,
+			"min": 0,
+			"max": 120
+		},
+		"hourUtc": {
+			"type": "number",
+			"label": "Run at (UTC hour)",
+			"default": 6,
+			"min": 0,
+			"max": 23
+		}
+	},
+	"storage": {
+		"runs": {
+			"indexes": [
+				"at"
+			]
+		}
+	},
+	"hooks": [
+		"plugin:activate",
+		{
+			"name": "cron",
+			"timeout": 30000
+		},
+		"entry:afterSave"
+	],
+	"routes": [
+		"admin",
+		{
+			"name": "run",
+			"permission": "entries:write"
+		},
+		{
+			"name": "reference",
+			"permission": "entries:write"
+		}
+	],
+	"admin": {
+		"widgets": [
+			{
+				"id": "collections",
+				"title": "Collections",
+				"size": "third"
+			}
+		],
+		"panels": [
+			{
+				"id": "balance",
+				"title": "Payments",
+				"collections": [
+					"customers"
+				]
+			}
+		],
+		"actions": [
+			{
+				"id": "reference",
+				"label": "Multibanco reference",
+				"icon": "CreditCard",
+				"collections": [
+					"invoices"
+				]
+			},
+			{
+				"id": "paid",
+				"label": "Mark paid",
+				"icon": "CheckSquare",
+				"collections": [
+					"invoices"
+				]
+			}
+		],
+		"alerts": {
+			"collections": [
+				"customers"
+			]
+		}
+	},
+	"mcp": {
+		"tools": [
+			{
+				"name": "create_reference",
+				"route": "reference",
+				"destructive": false,
+				"description": "Get the Multibanco entity and reference a customer pays an unpaid invoice with, creating it if the invoice has none yet.",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"invoiceId": {
+							"type": "string",
+							"description": "Id of an entry of invoices"
+						}
+					},
+					"required": [
+						"invoiceId"
+					],
+					"additionalProperties": false
+				},
+				"outputSchema": {
+					"type": "object",
+					"properties": {
+						"entity": {
+							"type": "string"
+						},
+						"reference": {
+							"type": "string"
+						},
+						"amount": {
+							"type": "number",
+							"description": "Euros"
+						}
+					},
+					"required": [
+						"entity",
+						"reference",
+						"amount"
+					],
+					"additionalProperties": false
+				}
+			}
+		]
+	}
+}

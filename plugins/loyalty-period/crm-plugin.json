@@ -1,0 +1,188 @@
+{
+	"id": "loyalty-period",
+	"name": "Loyalty periods",
+	"description": "Adds a loyalty period and the benefits given for it to contracts, works out the end date and what leaving early costs, and adds a retention note before a loyalty period ends.",
+	"author": "the-crm",
+	"capabilities": [
+		"entries:write",
+		"schema:write"
+	],
+	"schema": {
+		"fields": {
+			"contracts": [
+				{
+					"slug": "loyalty_months",
+					"label": "Loyalty period (months)",
+					"type": "integer",
+					"min": 0,
+					"max": 24,
+					"description": "At most 24 months."
+				},
+				{
+					"slug": "benefits_value",
+					"label": "Benefits given",
+					"type": "money",
+					"min": 0,
+					"description": "Discounts, installation and equipment given in exchange for the loyalty period."
+				},
+				{
+					"slug": "loyalty_end",
+					"label": "Loyalty ends",
+					"type": "date",
+					"indexed": true,
+					"description": "Worked out from the start date and the loyalty period."
+				}
+			]
+		}
+	},
+	"storage": {
+		"flagged": {
+			"indexes": [
+				"at"
+			]
+		}
+	},
+	"settings": {
+		"daysAhead": {
+			"type": "number",
+			"label": "Add a retention note this many days before the end",
+			"default": 60,
+			"min": 1,
+			"max": 180
+		},
+		"hourUtc": {
+			"type": "number",
+			"label": "Run at (UTC hour)",
+			"default": 7,
+			"min": 0,
+			"max": 23
+		}
+	},
+	"hooks": [
+		"entry:beforeSave",
+		"plugin:activate",
+		{
+			"name": "cron",
+			"timeout": 30000
+		}
+	],
+	"routes": [
+		"admin",
+		{
+			"name": "run",
+			"permission": "entries:write"
+		},
+		{
+			"name": "ending",
+			"permission": "entries:read"
+		}
+	],
+	"admin": {
+		"widgets": [
+			{
+				"id": "ending",
+				"title": "Loyalty ending soon",
+				"size": "third"
+			}
+		],
+		"panels": [
+			{
+				"id": "loyalty",
+				"title": "Loyalty",
+				"collections": [
+					"customers"
+				]
+			}
+		],
+		"actions": [
+			{
+				"id": "quote",
+				"label": "Early termination quote",
+				"icon": "Receipt",
+				"collections": [
+					"contracts"
+				]
+			}
+		],
+		"alerts": {
+			"collections": [
+				"customers"
+			]
+		}
+	},
+	"mcp": {
+		"tools": [
+			{
+				"name": "ending_soon",
+				"route": "ending",
+				"destructive": false,
+				"description": "Active contracts whose loyalty period ends within some days, soonest first, with their customer and what leaving today would cost them. For retention calls.",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"days": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 730,
+							"default": 30
+						}
+					},
+					"additionalProperties": false
+				},
+				"outputSchema": {
+					"type": "object",
+					"properties": {
+						"total": {
+							"type": "integer"
+						},
+						"contracts": {
+							"type": "array",
+							"items": {
+								"type": "object",
+								"properties": {
+									"contractId": {
+										"type": "string"
+									},
+									"customerId": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"title": {
+										"type": "string"
+									},
+									"ends": {
+										"type": "string",
+										"format": "date"
+									},
+									"daysLeft": {
+										"type": "integer"
+									},
+									"charge": {
+										"type": "number",
+										"description": "In the workspace's currency"
+									}
+								},
+								"required": [
+									"contractId",
+									"customerId",
+									"title",
+									"ends",
+									"daysLeft",
+									"charge"
+								],
+								"additionalProperties": false
+							}
+						}
+					},
+					"required": [
+						"total",
+						"contracts"
+					],
+					"additionalProperties": false
+				}
+			}
+		]
+	}
+}

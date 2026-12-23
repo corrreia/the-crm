@@ -1,0 +1,13 @@
+{
+	"id": "resend",
+	"name": "Resend email",
+	"description": "Delivers the CRM's email through Resend.",
+	"author": "the-crm",
+	"capabilities": ["network:request", "email:transport"],
+	"allowedHosts": ["api.resend.com"],
+	"settings": {
+		"apiKey": { "type": "secret", "label": "API key" },
+		"from": { "type": "string", "label": "From address", "description": "e.g. Sales <sales@yourdomain.com>" }
+	},
+	"hooks": [{ "name": "email:deliver", "timeout": 15000 }]
+}

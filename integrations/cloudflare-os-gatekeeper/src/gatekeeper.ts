@@ -13,7 +13,7 @@ import { observerAccessVerifier } from "@gadgets/gatekeeper-kit/observers";
 import { actions, type CrmAction, type CrmActionHost, type Kinds } from "./actions";
 import { accountSource, requireGranted, type CrmVerifierApi } from "./credentials";
 import { CrmApi, pluginToolName } from "./crm-api";
-import { countEntries, isLive, replaced } from "./structure-actions";
+import { contentsOf, isLive, replaced } from "./structure-actions";
 import {
   collectionSlug, entryId, fieldSlug, includesLevel, levelOf, parseSubresource, resourceUrl, subresourceId, type AccessLevel, type ParsedResource,
 } from "./workspace";
@@ -497,11 +497,11 @@ export class TheCrmImpl extends RpcTarget implements TheCrm {
     const deleteEntries = options.deleteEntries === true;
     await this.#manage("deleteCollection", async api => {
       const { label } = await api.getCollection(collection);
-      const entries = await countEntries(api, collection);
+      const { entries, newest } = await contentsOf(api, collection);
       if (entries > 0 && !deleteEntries) {
         throw new Error(`"${collection}" has ${counted(entries, "entry", "entries")}, the trash included. Pass deleteEntries: true to delete them too.`);
       }
-      return { collection, label, entries, deleteEntries };
+      return { collection, label, entries, newest, deleteEntries };
     });
   }
 
@@ -541,7 +541,7 @@ export class TheCrmImpl extends RpcTarget implements TheCrm {
     const slug = fieldSlug(field);
     await this.#manage("deleteField", async api => {
       const { label, type } = fieldOf(await api.getCollection(allowed), slug);
-      return { collection: allowed, field: slug, label, type, entries: await countEntries(api, allowed) };
+      return { collection: allowed, field: slug, label, type, entries: (await contentsOf(api, allowed)).entries };
     });
   }
 

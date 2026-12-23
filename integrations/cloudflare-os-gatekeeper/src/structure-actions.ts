@@ -14,12 +14,14 @@ import type { CollectionInput, CollectionPatch, FieldInput, FieldPatch, Settings
 
 type Values = Record<string, unknown>;
 
+/** What a collection held when read, the trash included: how many entries, and when the newest was created. */
+export type Contents = { entries: number; newest: string };
+
 export type StructureKinds = {
   createCollection: { input: CollectionInput };
   updateCollection: { collection: string; label: string; patch: CollectionPatch; before: Values };
   reorderCollections: { slugs: string[]; before: string[] };
-  /** `entries` counts those it had when queued, the trash included. */
-  deleteCollection: { collection: string; label: string; entries: number; deleteEntries: boolean };
+  deleteCollection: { collection: string; label: string; deleteEntries: boolean } & Contents;
   addFields: { collection: string; label: string; fields: FieldInput[] };
   updateField: { collection: string; field: string; label: string; patch: FieldPatch; before: Values };
   reorderFields: { collection: string; label: string; fields: string[]; before: string[] };
@@ -98,11 +100,14 @@ function describeChanges(described: ReturnType<typeof buildDescription>, before:
 
 const counted = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
 
-/** Live and trashed entries of a collection. */
-export async function countEntries(api: CrmApi, collection: string): Promise<number> {
-  const live = await api.listEntries(collection, { limit: 1 });
-  const trashed = await api.listEntries(collection, { limit: 1, trash: true });
-  return live.total + trashed.total;
+/** Reads what a collection holds. */
+export async function contentsOf(api: CrmApi, collection: string): Promise<Contents> {
+  const latest = { limit: 1, sort: "createdAt", order: "desc" };
+  const pages = [await api.listEntries(collection, latest), await api.listEntries(collection, { ...latest, trash: true })];
+  return {
+    entries: pages.reduce((n, page) => n + page.total, 0),
+    newest: pages.map(page => page.items[0]?.createdAt ?? "").reduce((a, b) => (a > b ? a : b)),
+  };
 }
 
 /** Whether an entry exists outside the trash: the CRM answers for one in it as if there were none. */
@@ -205,9 +210,10 @@ export const structureActions: Definitions = {
     apply: async (p, host) => {
       const what = `Deleting the collection ${p.collection}`;
       await applying(host, what, ADMIN, async api => {
-        const entries = await countEntries(api, p.collection);
-        if (entries > p.entries) {
-          throw new ActionApplyError(`${what} was not applied: it has ${counted(entries)} now, and had ${p.entries} when this was queued.`);
+        // The count alone would miss an entry created in place of a deleted one.
+        const now = await contentsOf(api, p.collection);
+        if (now.entries > p.entries || now.newest > p.newest) {
+          throw new ActionApplyError(`${what} was not applied: it gained entries after this was queued, and has ${counted(now.entries)} now.`);
         }
         await api.deleteCollection(p.collection, p.deleteEntries);
       });

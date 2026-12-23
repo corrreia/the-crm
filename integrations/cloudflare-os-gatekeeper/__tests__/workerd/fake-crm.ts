@@ -242,6 +242,7 @@ export class FakeCrm {
       case "entries_list": {
         const items = [...this.entries.values()].filter(e => e.collection === args.collection && !!e.deletedAt === !!args.trash &&
           (!args.customerId || e.customerId === args.customerId));
+        if (args.sort === "createdAt") items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         return { items: items.slice(0, Number(args.limit)), total: items.length };
       }
       case "entries_get": {

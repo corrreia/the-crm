@@ -258,14 +258,16 @@ describe("the structure", () => {
 
   it("deletes a collection with entries only when told to, and not when it gained some since", async () => {
     const b = await managing();
-    b.crm.entry("invoices", { number: "INV-1" });
+    const first = b.crm.entry("invoices", { number: "INV-1" });
     b.crm.touch(b.crm.entry("invoices", { number: "INV-2" }), { deletedAt: "2026-01-01" });
     expect(await b.attempt(["deleteCollection", "invoices"])).toMatch(/has 2 entries, the trash included/);
     await b.run(["deleteCollection", "invoices", { deleteEntries: true }]);
     const { actionId, description } = await b.last();
     expect(description.title).toBe('Delete the collection "Invoices" and its 2 entries for good');
+    // One gone and another created: as many as before, but not the ones the approver was told of.
+    b.crm.entries.delete(first.id);
     b.crm.entry("invoices", { number: "INV-3" });
-    expect(failure(await b.apply(actionId))).toMatch(/has 3 entries now/);
+    expect(failure(await b.apply(actionId))).toMatch(/gained entries after this was queued, and has 2 entries now/);
     expect(b.crm.collections).toHaveLength(2);
   });
 

@@ -73,7 +73,7 @@ export default {
       </Field>
       <Field label="What agents may do" description="Reading is free, and every change waits for your approval.">
         <RadioCards
-          value={values.access}
+          value={within(values.access, values.allowed) ? values.access : null}
           options={[
             { value: "read", title: "Read", description: "Look up its entries." },
             { value: "edit", title: "Edit entries", description: "Also create, edit, trash and restore them.", disabled: !within("edit", values.allowed) },

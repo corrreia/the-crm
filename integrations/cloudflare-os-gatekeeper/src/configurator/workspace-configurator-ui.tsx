@@ -55,7 +55,7 @@ export default {
         description="In the whole CRM, as far as your role there reaches. Reading is free, and every change waits for your approval."
       >
         <RadioCards
-          value={values.access}
+          value={within(values.access, values.allowed) ? values.access : null}
           options={[
             { value: "read", title: "Read", description: "Look up customers, everything they have, and every other collection." },
             { value: "edit", title: "Edit entries", description: "Also create, edit, trash and restore entries, and use plugins' tools.",

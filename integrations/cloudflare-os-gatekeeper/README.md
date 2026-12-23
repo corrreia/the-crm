@@ -13,7 +13,8 @@
 Connects a [the-crm](https://github.com/corrreia/the-crm) workspace to Cloudflare OS, as the person's
 own CRM account. Agents look up customers and what belongs to them (contacts, contracts,
 subscriptions, invoices, notes and any collection the workspace added), and create, edit, trash and
-restore entries once a human approves. They can also use the tools of the CRM's plugins and, where a
+restore entries once a human approves. They read the documents entries hold, and attach and remove
+them the same way. They can also use the tools of the CRM's plugins and, where a
 person allows it, change the CRM's collections, fields and settings.
 
 Requests go from this Worker to the CRM the user connected, and nowhere else.
@@ -56,7 +57,7 @@ refresh.
 | CRM role | Can |
 | --- | --- |
 | Viewer | read everything |
-| Member | also create, edit, trash and restore entries |
+| Member | also create, edit, trash and restore entries, and attach and remove their files |
 | Manager | also delete entries for good |
 | Admin | also change collections, fields and settings |
 
@@ -74,7 +75,7 @@ Either takes a level, `?access=read|edit|manage`, each including the ones before
 | Level | Agents may |
 | --- | --- |
 | `read` | read entries, the structure and the settings |
-| `edit` | also create, edit, trash and restore entries, and use plugins' tools |
+| `edit` | also create, edit, trash and restore entries, attach and remove their files, and use plugins' tools |
 | `manage` | also change collections, fields and settings, and delete entries for good |
 
 Without one it is `edit`, so bindings made before there were levels gained nothing. `manage` on one
@@ -105,6 +106,18 @@ was already created, which stays. A collection with entries is deleted only when
 explicitly, and not if it gained entries since. An entry must be in the trash to be deleted for good.
 
 A create whose answer is lost is reported as "may or may not have happened", and is never repeated.
+
+## Files
+
+A `file` field holds a list of documents, which the CRM keeps apart from the entry. `readFile()` gives
+one's bytes, up to 25 MB, through its entry. `attachFiles()` adds up to 20 files, 25 MB together. Their
+bytes wait for the decision in the binding's own storage, up to 256 MB in all, and reach the CRM only
+when it is approved: the CRM deletes an upload that no entry is saved with within a day. The card shows
+each file's name, type, size and digest, not what is in it.
+
+Attaching can be auto-approved, as its own rule. Removing never can, since the CRM deletes the file for
+good, so `updateEntry()` refuses `file` fields: replacing a list there would remove files under the rule
+for edits. Both change the list as it is when applied, so files added meanwhile stay.
 
 ## Plugins
 

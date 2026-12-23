@@ -15,7 +15,9 @@ import {
   ActionApplyError, ActionOutcomeUnknownError, defineActions,
 } from "@gadgets/gatekeeper-kit/actions";
 import { buildDescription, sanitizeTitle } from "@gadgets/gatekeeper-kit/action-description";
+import type { ActionFileReference } from "@gadgets/gatekeeper-kit/action-files";
 import { CrmError, isConflict, type CrmApi } from "./crm-api";
+import { fileActions, type FileKinds } from "./files";
 import { structureActions, type StructureKinds } from "./structure-actions";
 import { refusal } from "./refusal";
 import type { EntryInput, EntryPatch } from "./types";
@@ -28,6 +30,10 @@ export type CrmActionHost = {
   write<T>(op: (api: CrmApi) => Promise<T>): Promise<T>;
   /** The version steps this binding's own applied edits made on entries. */
   ownVersions: OwnVersions;
+  /** The bytes a queued action captured. */
+  readFile(file: ActionFileReference): Promise<Uint8Array>;
+  /** Forgets them, once nothing needs them. */
+  releaseFile(file: ActionFileReference): void;
 };
 
 export interface OwnVersions {
@@ -60,7 +66,7 @@ export type RestoreEntry = { collection: string; id: string; title?: string };
 /** A plugin's tool that is not a plain read, as the CRM described it when queued. */
 export type RunPluginTool = { name: string; description: string; destructive: boolean; input: Record<string, unknown> };
 
-export type Kinds = StructureKinds & {
+export type Kinds = StructureKinds & FileKinds & {
   createEntry: CreateEntry;
   updateEntry: UpdateEntry;
   trashEntry: TrashEntry;
@@ -241,5 +247,6 @@ export const actions = defineActions<CrmActionHost, Kinds>({
     },
   },
 
+  ...fileActions,
   ...structureActions,
 }, { fence: "authority", vendorId: "thecrm" });

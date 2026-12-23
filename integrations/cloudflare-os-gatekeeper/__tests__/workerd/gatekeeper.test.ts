@@ -49,7 +49,8 @@ describe("a binding to one collection", () => {
       ["search", "x", { collections: ["invoices"] }], ["getEntryWithRelated", "customers", ana.id], ["getTimeline", ana.id], ["getDashboard"],
       ["listPluginTools"], ["callPluginTool", "loyalty__ending_soon", {}],
       ["createEntry", "invoices", { data: {}, customerId: ana.id }], ["updateEntry", "invoices", invoice.id, { data: { number: "x" } }],
-      ["trashEntry", "invoices", invoice.id], ["restoreEntry", "invoices", invoice.id],
+      ["trashEntry", "invoices", invoice.id], ["restoreEntry", "invoices", invoice.id], ["readFile", "invoices", invoice.id, "01FILE0001"],
+      ["attachFiles", "invoices", invoice.id, "files", []], ["removeFiles", "invoices", invoice.id, "files", ["01FILE0001"]],
     ] as Step[]) {
       expect(await b.attempt(step), JSON.stringify(step)).toMatch(/covers only the "customers" collection/);
     }
@@ -137,7 +138,8 @@ describe("writes", () => {
     expect(restore.description).toMatchObject({ autoApprovable: true, title: 'Restore "Ana"' });
     unwrap(await b.apply(restore.actionId));
     expect(ana.deletedAt).toBeNull();
-    expect(unwrap(await hooks().autoApprovable(b.name, b.props))).toEqual([{ tag: "edit-entries", label: "Create, edit and restore entries" }]);
+    expect(unwrap(await hooks().autoApprovable(b.name, b.props))).toEqual([
+      { tag: "edit-entries", label: "Create, edit and restore entries" }, { tag: "attach-files", label: "Attach files to entries" }]);
   });
 
   it("sends nothing for a rejected write", async () => {
@@ -176,6 +178,87 @@ const STRUCTURE: Step[] = [
   ["deleteEntry", "invoices", "01TRASHED"],
 ];
 
+describe("files", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+
+  /** A binding to a CRM whose customers have a field of files, with a customer who has one. */
+  async function withFiles(options: Parameters<typeof bound>[0] = {}) {
+    const b = await bound(options);
+    b.crm.collections[0]!.fields.push({ ...b.crm.collections[0]!.fields[0]!, slug: "files", type: "file" });
+    const old = { id: "01FILE0000", name: "old.pdf", size: 3, type: "application/pdf" };
+    b.crm.files.set(old.id, { ...old, bytes: bytes("old") });
+    return { ...b, old, ana: b.crm.entry("customers", { name: "Ana", files: [old] }) };
+  }
+
+  it("reads a file through its entry, reporting the CRM", async () => {
+    const b = await withFiles();
+    expect(await b.run(["readFile", "customers", b.ana.id, b.old.id])).toEqual(bytes("old"));
+    expect((await b.log()).observations.map(o => o.subresources)).toEqual([[subresourceId(HOST)]]);
+    const rui = b.crm.entry("customers", { name: "Rui" });
+    expect(await b.attempt(["readFile", "customers", rui.id, b.old.id])).toMatch(/No such file on this entry \(NOT_FOUND\)/);
+  });
+
+  it("attaches files next to those there, sending nothing before it is applied", async () => {
+    const b = await withFiles();
+    await b.run(["attachFiles", "customers", b.ana.id, "files",
+      [{ name: "contrato.pdf", bytes: bytes("one") }, { name: "scan", bytes: bytes("three"), type: "image/png" }]]);
+    expect(b.crm.files.size).toBe(1);
+    const { actionId, description } = await b.last();
+    expect(description).toMatchObject({ title: 'Attach 2 files to "Ana"', awaitDecision: true, actionKind: { tag: "attach-files" } });
+    expect(description.fields).toContainEqual(expect.objectContaining({ kind: "file", name: "contrato.pdf", mediaType: "application/pdf", size: 3, origin: "agent" }));
+    // A save made meanwhile is kept.
+    b.crm.touch(b.ana, { data: { ...b.ana.data, email: "new@example.com" } });
+    unwrap(await b.apply(actionId));
+    const held = (b.ana.data.files as { id: string }[]).map(({ id }) => b.crm.files.get(id)!);
+    expect(held.map(({ name, type, bytes }) => [name, type, new TextDecoder().decode(bytes)])).toEqual(
+      [["old.pdf", "application/pdf", "old"], ["contrato.pdf", "application/pdf", "one"], ["scan", "image/png", "three"]]);
+    expect(b.ana.data.email).toBe("new@example.com");
+  });
+
+  it("does not attach twice when the answer is lost, and attaches nothing when rejected", async () => {
+    const b = await withFiles();
+    const attach: Step = ["attachFiles", "customers", b.ana.id, "files", [{ name: "a.txt", bytes: bytes("a") }]];
+    await b.run(attach);
+    const { actionId } = await b.last();
+    b.crm.loseNextWrite = true;
+    expect(failure(await b.apply(actionId))).toMatch(/may or may not have happened/);
+    await b.apply(actionId);
+    expect(b.crm.writes).toHaveLength(1);
+    await b.run(attach);
+    unwrap(await b.reject((await b.last()).actionId));
+    expect(b.crm.files.size).toBe(2);
+  });
+
+  it("removes only the files named, by hand, whatever was added since", async () => {
+    const b = await withFiles();
+    await b.run(["removeFiles", "customers", b.ana.id, "files", [b.old.id]]);
+    const { actionId, description } = await b.last();
+    expect(description).toMatchObject({ title: 'Delete old.pdf from "Ana"', autoApprovable: false });
+    b.crm.touch(b.ana, { data: { ...b.ana.data, files: [b.old, { id: "01FILE9999" }] } });
+    unwrap(await b.apply(actionId));
+    expect(b.ana.data.files).toEqual([{ id: "01FILE9999" }]);
+  });
+
+  it("refuses at once what could not be attached, or would drop files unseen", async () => {
+    const b = await withFiles();
+    const file = { name: "a.txt", bytes: bytes("a") };
+    const attach = (field: string, ...files: unknown[]): Step => ["attachFiles", "customers", b.ana.id, field, files];
+    for (const [step, reason] of [
+      [attach("files"), /1 to 20 files/],
+      [attach("files", { ...file, name: "../a.txt" }), /without a path/],
+      [attach("files", { ...file, bytes: new Uint8Array() }), /is empty/],
+      [attach("files", { ...file, bytes: new Uint8Array(25 * 1024 * 1024 + 1) }), /at most 25\.0 MB/],
+      [attach("files", ...Array.from({ length: 20 }, () => file)), /already has 1 files/],
+      [attach("email", file), /not a file field/],
+      [["removeFiles", "customers", b.ana.id, "files", ["01FILE9999"]], /has no file/],
+      [["updateEntry", "customers", b.ana.id, { data: { files: [] } }], /attachFiles\(\) and removeFiles\(\)/],
+    ] as [Step, RegExp][]) expect(await b.attempt(step), String(reason)).toMatch(reason);
+    expect((await b.log()).submitted).toEqual([]);
+    const reader = await withFiles({ access: "read" });
+    expect(await reader.attempt(["attachFiles", "customers", reader.ana.id, "files", [file]])).toMatch(/only reads the CRM/);
+  });
+});
+
 describe("levels", () => {
   it("let a binding do no more than was chosen for it, whatever its connection allows", async () => {
     const edit = await bound({ scope: "schema", user: ADMIN });
@@ -202,7 +285,7 @@ describe("levels", () => {
     const tags = async (b: Awaited<ReturnType<typeof bound>>) =>
       (unwrap(await hooks().autoApprovable(b.name, b.props)) as { tag: string }[]).map(kind => kind.tag);
     expect(await tags(await bound({ access: "read" }))).toEqual([]);
-    expect(await tags(await managing())).toEqual(["edit-entries", "manage-structure"]);
+    expect(await tags(await managing())).toEqual(["edit-entries", "attach-files", "manage-structure"]);
   });
 });
 

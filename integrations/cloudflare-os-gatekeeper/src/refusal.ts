@@ -7,6 +7,7 @@ const WRITING = "the member role or above, and a connection approved for writing
 
 /** What a refused write tells the approver, or the original error when it was not a refusal. */
 export function refusal(error: unknown, what: string, needs = WRITING): unknown {
+  if (error instanceof ActionApplyError) return error;
   if (isConflict(error)) {
     return new ActionApplyError(`${what} was not applied: the entry changed in the CRM after this was queued, ` +
       "so applying it could overwrite that change. Ask for it again against the current version.");

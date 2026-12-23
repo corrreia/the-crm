@@ -4,15 +4,17 @@
 //
 // Every answer is `{ success: true, data }` or `{ success: false, error: { code, message } }`.
 
-import { readTextCapped } from "@gadgets/gatekeeper-kit/response-body";
+import { readBytesCapped, readTextCapped } from "@gadgets/gatekeeper-kit/response-body";
 import type {
-  Collection, CollectionInput, CollectionPatch, CollectionSchema, Dashboard, Entry, EntryWithRelated, Field, FieldInput, FieldPatch,
+  Collection, CollectionInput, CollectionPatch, CollectionSchema, Dashboard, Entry, EntryFile, EntryWithRelated, Field, FieldInput, FieldPatch,
   Page, PluginTool, SearchHit, Settings, SettingsPatch, Timeline,
 } from "./types";
 
 /** Big enough for a page of 100 entries; a larger reply is refused, not buffered. */
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
+/** For a file's bytes, either way. */
+const FILE_TIMEOUT_MS = 120_000;
 
 export type FetchFn = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -84,25 +86,37 @@ export class CrmApi {
     this.#fetch = fetchFn ?? ((input, init) => fetch(input, init));
   }
 
-  async #call<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string[],
-                 { query = {}, body }: { query?: Args; body?: Args } = {}): Promise<T> {
+  /** The CRM's answer to one request, once it is not a redirect. */
+  async #send(method: "GET" | "POST" | "PATCH" | "DELETE", path: string[], query: Args,
+              body?: { type: string; content: string | Uint8Array }, timeout = TIMEOUT_MS): Promise<Response> {
     const url = new URL(`${this.origin}/api/connect/${path.map(encodeURIComponent).join("/")}`);
     for (const [key, value] of Object.entries(query)) if (value !== undefined) url.searchParams.set(key, String(value));
     const response = await this.#fetch(url.href, {
       method,
       headers: {
         Authorization: `Bearer ${this.#token}`, Accept: "application/json",
-        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(body ? { "Content-Type": body.type } : {}),
       },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(body ? { body: body.content as BodyInit } : {}),
       redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeout),
     });
     if (response.status >= 300 && response.status < 400) {
       await response.body?.cancel().catch(() => undefined);
       throw new CrmError(response.status, undefined, isAccessRedirect(response)
         ? accessMessage(this.origin) : `the-crm redirected the request (HTTP ${response.status}).`);
     }
+    return response;
+  }
+
+  async #call<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string[],
+                 { query = {}, body }: { query?: Args; body?: Args } = {}): Promise<T> {
+    return await this.#data<T>(await this.#send(method, path, query,
+      body && { type: "application/json", content: JSON.stringify(body) }));
+  }
+
+  /** The `data` of a JSON answer, or the refusal it is. */
+  async #data<T>(response: Response): Promise<T> {
     const text = await readTextCapped(response, MAX_RESPONSE_BYTES);
     let reply: Reply | null | undefined;
     try {
@@ -226,6 +240,19 @@ export class CrmApi {
   /** For good; a customer with everything they have. */
   async deleteEntry(collection: string, id: string): Promise<void> {
     await this.#call("DELETE", ["entries", collection, id], { query: { permanent: 1 } });
+  }
+
+  // -- files ----------------------------------------------------------------------------
+
+  /** The bytes of a file one of the entry's fields holds; one over `maxBytes` is refused, not buffered. */
+  async readFile(collection: string, id: string, file: string, maxBytes: number): Promise<Uint8Array> {
+    const response = await this.#send("GET", ["entries", collection, id, "files", file], {}, undefined, FILE_TIMEOUT_MS);
+    return response.ok ? await readBytesCapped(response, maxBytes) : await this.#data(response);
+  }
+
+  /** Kept for a day, unless an entry is saved with it. */
+  async uploadFile(name: string, type: string, content: Uint8Array): Promise<EntryFile> {
+    return await this.#data(await this.#send("POST", ["files"], { name }, { type, content }, FILE_TIMEOUT_MS));
   }
 
   // -- structure ------------------------------------------------------------------------

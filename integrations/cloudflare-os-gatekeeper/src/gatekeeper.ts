@@ -7,12 +7,14 @@ import { validateRpc } from "capnweb-validate";
 import type {
   ActionKind, ApprovalQueue, Gatekeeper, GatekeeperUserVerifier, GitCache, ResourceDescription,
 } from "@gadgets/workshop-shared/gatekeeper";
+import { ActionFileStore } from "@gadgets/gatekeeper-kit/action-files";
 import { ActionJournal } from "@gadgets/gatekeeper-kit/actions";
 import type { CredentialRead } from "@gadgets/gatekeeper-kit/credentials";
 import { observerAccessVerifier } from "@gadgets/gatekeeper-kit/observers";
 import { actions, type CrmAction, type CrmActionHost, type Kinds } from "./actions";
 import { accountSource, requireGranted, type CrmVerifierApi } from "./credentials";
 import { CrmApi, pluginToolName } from "./crm-api";
+import { MAX_FILES, MAX_FILE_BYTES, checkFiles, fileHandles, filesIn, type AttachFiles, type CheckedFile } from "./files";
 import { contentsOf, isLive, replaced } from "./structure-actions";
 import {
   collectionSlug, entryId, fieldSlug, includesLevel, levelOf, parseSubresource, resourceUrl, subresourceId, type AccessLevel, type ParsedResource,
@@ -20,9 +22,14 @@ import {
 import { MAX_OWN_STEPS, OWN_STEP_TTL_MS, leadsTo, ownStepsKey, type OwnStep } from "./versions";
 import type {
   Collection, CollectionInput, CollectionPatch, CollectionSchema, Dashboard, Entry, EntryInput, EntryPatch, EntryWithRelated, FieldInput,
-  FieldPatch, ListEntriesOptions, Page, PluginTool, SearchHit, SearchOptions, Settings, SettingsPatch, TheCrm, Timeline,
+  FieldPatch, ListEntriesOptions, NewFile, Page, PluginTool, SearchHit, SearchOptions, Settings, SettingsPatch, TheCrm, Timeline,
 } from "./types";
 import TYPES_CODE from "./types.txt";
+
+/** What the files of all of a binding's undecided actions may hold. */
+const PENDING_FILE_BYTES = 256 * 1024 * 1024;
+/** How long bytes no action holds stay, so that those of one being queued are not swept. */
+const FILE_GRACE_MS = 60 * 60 * 1000;
 
 export type CrmGatekeeperProps = ParsedResource & { userObjectId: string };
 
@@ -99,12 +106,17 @@ export interface SessionHost {
   /** Runs the reads a change is prepared with, refusing at once when the binding or its connection is below `level`. */
   prepare<T>(level: AccessLevel, op: (api: CrmApi, read: CredentialRead) => Promise<T>): Promise<T>;
   submit<K extends keyof Kinds>(queue: RpcStub<ApprovalQueue>, kind: K, payload: Kinds[K], fence: CredentialRead): Promise<void>;
+  /** Keeps files until their action is decided. */
+  hold(files: CheckedFile[]): Promise<AttachFiles["files"]>;
 }
 
 @validateRpc()
 export class CrmGatekeeperImpl extends DurableObject<Cloudflare.Env, CrmGatekeeperProps> implements Gatekeeper<TheCrm> {
   readonly #creds = accountSource(this.ctx.exports, this.ctx.props.userObjectId);
   readonly #journal = new ActionJournal<CrmAction>(this.ctx.storage.kv, { namespace: "thecrm" });
+  readonly #files = new ActionFileStore(this.ctx.storage, {
+    filePrefix: "files:", allocationPrefix: "fileAllocations:", maxFileBytes: MAX_FILE_BYTES, maxTotalBytes: PENDING_FILE_BYTES,
+  });
   readonly #resource: ParsedResource = { origin: this.ctx.props.origin,
     ...(this.ctx.props.collection !== undefined ? { collection: this.ctx.props.collection } : {}),
     ...(this.ctx.props.access !== undefined ? { access: this.ctx.props.access } : {}) };
@@ -128,6 +140,8 @@ export class CrmGatekeeperImpl extends DurableObject<Cloudflare.Env, CrmGatekeep
         this.ctx.storage.kv.put(ownStepsKey(collection, id), steps.slice(-MAX_OWN_STEPS));
       },
     },
+    readFile: file => this.#files.read(file),
+    releaseFile: file => this.#files.delete(file),
   };
 
   /** The steps this binding's applied edits made on one entry, those past their lifetime dropped. */
@@ -155,6 +169,13 @@ export class CrmGatekeeperImpl extends DurableObject<Cloudflare.Env, CrmGatekeep
     },
     submit: async (queue, kind, payload, fence) => {
       await this.#actions.submit(queue, kind, payload, { fence });
+    },
+    hold: async files => {
+      const held = new Set(this.#journal.listUndecidedAcrossBranches().flatMap(({ action }) => fileHandles(action)));
+      this.#files.pruneUnreferenced(held, Date.now() - FILE_GRACE_MS);
+      const kept: AttachFiles["files"] = [];
+      for (const { name, type, bytes } of files) kept.push({ name, type, file: await this.#files.capture(bytes) });
+      return kept;
     },
   };
 
@@ -323,6 +344,14 @@ export class TheCrmImpl extends RpcTarget implements TheCrm {
     return entry;
   }
 
+  async readFile(collection: string, id: string, fileId: string): Promise<Uint8Array> {
+    const allowed = this.#allow(collection);
+    const [entry, file] = [entryId("id", id), entryId("fileId", fileId)];
+    const bytes = await this.#host.read(api => api.readFile(allowed, entry, file, MAX_FILE_BYTES));
+    await this.#observed(`Read a file of ${allowed}`, `Read file \`${file}\` of entry \`${entry}\` of \`${allowed}\`.`);
+    return bytes;
+  }
+
   async search(q: string, options: SearchOptions = {}): Promise<SearchHit[]> {
     if (typeof q !== "string" || !q.trim() || q.length > 200) throw new TypeError("q must be a search of 1 to 200 characters.");
     const bound = this.#host.resource.collection;
@@ -417,6 +446,11 @@ export class TheCrmImpl extends RpcTarget implements TheCrm {
     }
     await this.#host.prepare("edit", async (api, read) => {
       const entry = await api.getEntry(allowed, entryId("id", id));
+      if (data) {
+        // Replacing the list would delete files for good, under a kind that may be auto-approved.
+        const file = (await api.getCollection(allowed)).fields.find(field => field.type === "file" && Object.hasOwn(data, field.slug));
+        if (file) throw new TypeError(`"${file.slug}" holds files: change it with attachFiles() and removeFiles().`);
+      }
       await this.#host.submit(this.#queue, "updateEntry", {
         collection: allowed, id: entry.id, title: entry.title, version: entry.version,
         patch: { ...(data ? { data } : {}), ...(customerId !== undefined ? { customerId } : {}) },
@@ -425,6 +459,33 @@ export class TheCrmImpl extends RpcTarget implements TheCrm {
           customerId: entry.customerId,
         },
       }, read);
+    });
+  }
+
+  async attachFiles(collection: string, id: string, field: string, files: NewFile[]): Promise<void> {
+    const allowed = this.#allow(collection);
+    const slug = fieldSlug(field);
+    const checked = checkFiles(files);
+    await this.#host.prepare("edit", async (api, read) => {
+      const { entry, current } = await fileField(api, allowed, entryId("id", id), slug);
+      if (current.length + checked.length > MAX_FILES) throw new Error(`"${slug}" already has ${current.length} files, and holds at most ${MAX_FILES}.`);
+      await this.#host.submit(this.#queue, "attachFiles",
+        { collection: allowed, id: entry.id, title: entry.title, field: slug, files: await this.#host.hold(checked) }, read);
+    });
+  }
+
+  async removeFiles(collection: string, id: string, field: string, fileIds: string[]): Promise<void> {
+    const allowed = this.#allow(collection);
+    const slug = fieldSlug(field);
+    if (!Array.isArray(fileIds) || fileIds.length === 0) throw new TypeError("fileIds must be a non-empty array of file ids.");
+    await this.#host.prepare("edit", async (api, read) => {
+      const { entry, current } = await fileField(api, allowed, entryId("id", id), slug);
+      const files = [...new Set(fileIds)].map(wanted => {
+        const file = current.find(candidate => candidate.id === wanted);
+        if (!file) throw new Error(`"${slug}" of this entry has no file ${JSON.stringify(wanted)}.`);
+        return { id: file.id, name: file.name, size: file.size, type: file.type };
+      });
+      await this.#host.submit(this.#queue, "removeFiles", { collection: allowed, id: entry.id, title: entry.title, field: slug, files }, read);
     });
   }
 
@@ -564,6 +625,13 @@ export class TheCrmImpl extends RpcTarget implements TheCrm {
       return { collection: allowed, id: trashed, ...(title ? { title } : {}) };
     });
   }
+}
+
+/** An entry and what its `file` field `slug` holds. */
+async function fileField(api: CrmApi, collection: string, id: string, slug: string) {
+  if (fieldOf(await api.getCollection(collection), slug).type !== "file") throw new TypeError(`"${slug}" is not a file field.`);
+  const entry = await api.getEntry(collection, id);
+  return { entry, current: filesIn(entry.data[slug]) };
 }
 
 function fieldOf(collection: CollectionSchema, slug: string): CollectionSchema["fields"][number] {

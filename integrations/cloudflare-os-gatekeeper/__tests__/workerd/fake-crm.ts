@@ -28,6 +28,7 @@ const refuse = (code: string, message: string): Refusal => ({ refused: `${code}:
 const isRefusal = (value: unknown): value is Refusal => typeof value === "object" && value !== null && "refused" in value;
 
 const json = (data: unknown, status = 200) => Response.json(data, { status });
+const fail = (status: number, code: string, message: string) => json({ success: false, error: { code, message } }, status);
 
 type FakeField = { slug: string; label: string; type: string; indexed: boolean } & Args;
 type FakeCollection = { slug: string; label: string; scope: string; description: string | null; fields: FakeField[] } & Args;
@@ -62,6 +63,8 @@ export class FakeCrm {
     collection("invoices", "Invoices", "child", "What they owe", [field("number"), field("state")]),
   ];
   settings: Args = { name: "Acme", timezone: "Europe/Lisbon", currency: "EUR", locale: "pt-PT", dateFormat: "DD/MM/YYYY" };
+  /** What was uploaded, by id. An entry holds a file once it is saved with its id. */
+  readonly files = new Map<string, { id: string; name: string; size: number; type: string; bytes: Uint8Array }>();
   readonly clients = new Map<string, { redirectUris: string[] }>();
   readonly codes = new Map<string, { user: FakeUser; scope: string; codeChallenge: string; clientId: string; redirectUri: string }>();
   readonly tokens = new Map<string, { user: FakeUser; kind: "access" | "refresh"; scope: string; clientId: string; expiresAt: number }>();
@@ -120,6 +123,7 @@ export class FakeCrm {
     if (this.behindAccess) {
       return new Response(null, { status: 302, headers: { Location: "https://acme.cloudflareaccess.com/cdn-cgi/access/login/crm.example.com" } });
     }
+    if (/^\/api\/connect\/(files$|entries\/[^/]+\/[^/]+\/files\/)/.test(url.pathname)) return await this.#file(request, url);
     const text = await request.text();
     const form = (request.headers.get("content-type") ?? "").includes("form-urlencoded");
     const body = form ? Object.fromEntries(new URLSearchParams(text)) : text ? JSON.parse(text) : undefined;
@@ -141,12 +145,32 @@ export class FakeCrm {
     throw new Error(`fake CRM: ${request.method} ${url.pathname} is not routed`);
   }
 
-  #api(request: Request, url: URL, body: Args | undefined): Response {
-    const fail = (status: number, code: string, message: string) => json({ success: false, error: { code, message } }, status);
+  #holder(request: Request) {
     const token = this.tokens.get(request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "");
-    if (!token || token.kind !== "access" || token.expiresAt <= Date.now() || token.user.disabled) {
-      return fail(401, "INVALID_TOKEN", "Invalid or revoked token");
+    return token && token.kind === "access" && token.expiresAt > Date.now() && !token.user.disabled ? token : undefined;
+  }
+
+  async #file(request: Request, url: URL): Promise<Response> {
+    this.requests.push({ method: request.method, url });
+    const token = this.#holder(request);
+    if (!token) return fail(401, "INVALID_TOKEN", "Invalid or revoked token");
+    if (request.method === "POST") {
+      if (token.scope === "read" || token.user.role === "viewer") return fail(403, "FORBIDDEN", "You may not do this");
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      const id = `01FILE${String(this.#next++).padStart(4, "0")}`;
+      const file = { id, name: url.searchParams.get("name")!, size: bytes.byteLength, type: request.headers.get("content-type")! };
+      this.files.set(id, { ...file, bytes });
+      return json({ success: true, data: file }, 201);
     }
+    const [collection, id, , fileId] = url.pathname.slice("/api/connect/entries/".length).split("/");
+    const entry = this.#find({ collection, id });
+    const held = entry && Object.values(entry.data).some(value => Array.isArray(value) && value.some(file => file.id === fileId));
+    return held ? new Response(this.files.get(fileId)!.bytes as BodyInit) : fail(404, "NOT_FOUND", "No such file on this entry");
+  }
+
+  #api(request: Request, url: URL, body: Args | undefined): Response {
+    const token = this.#holder(request);
+    if (!token) return fail(401, "INVALID_TOKEN", "Invalid or revoked token");
     const allowed = (name: string) => MANAGES.has(name) ? ["schema", "admin"].includes(token.scope) && token.user.role === "admin"
       : name === "entries_delete" ? token.scope !== "read" && token.user.role === "admin" : !WRITES.has(name) || (token.scope !== "read" && token.user.role !== "viewer");
     const operation = this.#operation(request.method, url, body ?? {});

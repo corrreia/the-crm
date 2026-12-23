@@ -39,6 +39,8 @@ export default defineConfig({
 			...signIn,
 			// One company's directory id, or "common" for any Microsoft account.
 			MICROSOFT_TENANT: bindings.text("common"),
+			// The files people attach to entries.
+			FILES: bindings.r2({ name: "the-crm-files" }),
 			LOADER: bindings.workerLoader(),
 			ASSETS: bindings.assets(),
 		},

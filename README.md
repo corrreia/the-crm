@@ -30,13 +30,14 @@ A CRM for businesses that sell to people (B2C), to companies (B2B), or both, bui
 - **Billing records**: contracts (dates, renewal, notice period, value), subscriptions (plan; billing period: monthly, quarterly, semiannual, yearly or custom; current period, quantity, amount), invoices (number, state, dates, period, subtotal, tax, total, the billing system's id and link), and a plans catalog. The CRM records billing; a billing system or a plugin charges.
 - **Contacts and notes** on each customer: calls, emails, meetings and notes.
 - **Custom collections**, owned by a customer (the default, stored in the customer's object) or global (stored in the directory, like plans).
+- **Files** on any entry: a contract's PDF, a visit's photos. They are in the business's own R2 bucket, read only through the CRM, and go when the entry or customer is deleted for good.
 - **People and roles**: viewer (reads), member (creates, edits and trashes), manager (also deletes for good), admin (also schema, settings, people, tokens and plugins). They get in by invite, with a passkey, a link by email or an account from elsewhere; API tokens are scoped to `read`, `write` or `admin`.
 
 ## Layout
 
 ```
 packages/core              the runtime: schema, entries, customers, auth, plugins, the HTTP API
-packages/cloudflare        WorkspaceDO, CustomerDO, Worker Loader sandbox, PluginBridge, edge Worker (createCrm)
+packages/cloudflare        WorkspaceDO, CustomerDO, files in R2, Worker Loader sandbox, PluginBridge, edge Worker (createCrm)
 packages/blocks            Block Kit: the blocks plugins return and their Kumo renderer (from EmDash, MIT)
 packages/plugin-cli        crm-plugin build | publish
 plugins/*                  audit-log (native); webhooks, lead-scoring, web-forms, follow-ups, support-tickets, resend (sandboxed)
@@ -69,7 +70,7 @@ What it can start with: `essentials` (customers, contacts and notes), `billing` 
 - `AUTH_SECRET` signs the cookies of signed-in people. Changing it signs everyone out.
 - `ENCRYPTION_KEY` encrypts what plugins keep as secrets, such as an email provider's key, so a copy of the database does not give them away. Keep a copy: without it, those secrets have to be entered again. To replace it, put the new one first and the old one after a comma; each secret moves to the new key the next time it is read.
 
-Configuration lives in `apps/server/cloudflare.config.ts` (the `cf` CLI): the D1 database `AUTH_DB` under `env`, and `WorkspaceDO` and `CustomerDO` under `exports` with SQLite storage, which the Worker reaches through `exports` from `cloudflare:workers`. To go live, set the secrets, give the Worker its address, and run `pnpm deploy` (`cf deploy`). The Worker creates and updates its own tables.
+Configuration lives in `apps/server/cloudflare.config.ts` (the `cf` CLI): the D1 database `AUTH_DB` and the R2 bucket `FILES` under `env`, and `WorkspaceDO` and `CustomerDO` under `exports` with SQLite storage, which the Worker reaches through `exports` from `cloudflare:workers`. To go live, set the secrets, give the Worker its address, and run `pnpm deploy` (`cf deploy`). The Worker creates and updates its own tables.
 
 A business's own deployment needs no fork. Keep it in a repository of its own, with this one as a git submodule: a `cloudflare.config.ts` with its account, address and settings, and an entry point that calls `createCrm()` with the plugins it offers, as `apps/server/src/index.ts` does. That keeps its details out of this repository, and updating is moving the submodule forward.
 

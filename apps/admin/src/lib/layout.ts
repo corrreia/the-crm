@@ -16,7 +16,7 @@ export function highlightFields(c: Collection): Field[] {
 	const chosen = c.layout.highlights.map((s) => bySlug.get(s)).filter((f): f is Field => !!f);
 	if (chosen.length) return chosen;
 	return listFields(c)
-		.filter((f) => f.slug !== c.titleField && f.type !== "longText" && f.type !== "json")
+		.filter((f) => f.slug !== c.titleField && f.type !== "longText" && f.type !== "json" && f.type !== "file")
 		.slice(0, 4);
 }
 

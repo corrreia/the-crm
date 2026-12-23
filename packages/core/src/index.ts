@@ -14,6 +14,7 @@ export { SchemaRegistry } from "./schema/registry.js";
 export { TEMPLATES, DEFAULT_TEMPLATE, type WorkspaceTemplate, type SeedCollection, type SeedField } from "./schema/defaults.js";
 export * from "./schema/types.js";
 export { EntryTable, type Entry, type EntryRef, type ListQuery } from "./entries/table.js";
+export { MAX_FILE_BYTES, type FileRef, type FileStore } from "./files/files.js";
 export { Outbox, MAX_HOOK_DEPTH, type DeliveryRow } from "./events/outbox.js";
 export { PluginManager, type InstalledPlugin } from "./plugins/manager.js";
 export { definePlugin, validateManifest } from "./plugins/define.js";

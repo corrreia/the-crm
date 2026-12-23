@@ -59,7 +59,7 @@ interface Field {
 	slug: string;
 	label: string;
 	type: "text" | "longText" | "email" | "phone" | "url" | "number" | "money" | "integer" | "boolean"
-		| "date" | "datetime" | "select" | "multiSelect" | "reference" | "json";
+		| "date" | "datetime" | "select" | "multiSelect" | "reference" | "json" | "file";
 	required: boolean;
 	unique: boolean;              // no two entries of the collection share a value
 	indexed: boolean;             // can be filtered and sorted on in lists
@@ -123,12 +123,32 @@ interface EntryRef { id: string; collection: string; customerId: string | null; 
 | PATCH | `/api/entries/:collection/:id` | `{ data?, customerId?, version? }` | `Entry`. With `version`, fails `409 CONFLICT` if the entry changed since. A new `customerId` moves a child entry to another customer. |
 | DELETE | `/api/entries/:collection/:id` | `?permanent=1` to delete for good (customers: with everything they own) | `{ deleted: true }`; without `permanent` the entry goes to the trash |
 | POST | `/api/entries/:collection/:id/restore` | | `Entry` |
+| GET | `/api/entries/:collection/:id/files/:file` | `inline=1` to show it in the browser | the bytes of a file one of its `file` fields holds; see [Files](#files) |
 | GET | `/api/entries/:collection/:id/alerts` | | `{ alerts: Array<{ pluginId, title, description: string \| null, tone: "danger" \| "warning" \| "info" \| "success" }> }`, most urgent first: what plugins say an agent should know first |
 | GET | `/api/entries/:collection/:id/timeline` | `limit` (1–100, default 30) | customers only: `{ items: Array<{ at, field, entry: Entry }>, more: boolean }`, everything the customer has, newest first by each collection's `layout.timelineField`. No cursor: ask again with a larger `limit` |
 
 `filter` is a JSON object of conditions on indexed fields, ANDed: `{"state":"issued"}`, `{"state":{"in":["issued","overdue"]}}`, `{"total":{"gte":100}}`, `{"end_date":{"lte":"2027-01-31"}}`, `{"phone":null}`.
 
 `include=related` adds, for a customer, the first page of each child collection: `related: { [collection]: { items: Entry[], total } }`; for a child entry, its customer: `related: { customers: { items: [Entry], total: 1 } }`.
+
+## Files
+
+A `file` field holds a list of up to 20 files, `Array<{ id, name, size, type }>`. Upload each one first, then save the entry with its id:
+
+| Method | Path | Body / query | Returns |
+| --- | --- | --- | --- |
+| POST | `/api/files` | the file itself, with its `Content-Type` and `Content-Length`; `name` | `{ id, name, size, type }`, 201. At most 50 MB (413 `PAYLOAD_TOO_LARGE`); 411 without a length; 503 `FILES_OFF` when the deployment has no bucket |
+
+```sh
+curl -X POST "https://crm.example.com/api/files?name=contract.pdf" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/pdf" --data-binary @contract.pdf
+curl -X PATCH https://crm.example.com/api/entries/contracts/$ID -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"data":{"files":[{"id":"…"}]}}'
+```
+
+- Saving a `file` field replaces its list: send the files to keep along with the new ones. A list may hold ids or whole objects; only the `id` counts, the rest comes from the upload.
+- A file belongs to one entry. One that no entry is saved with within a day is deleted, and so is one taken off its entry, or whose entry, customer, field or collection is deleted for good. The trash keeps files, but they can't be read until the entry is restored.
+- A file is read through its entry, by whoever may read entries; there are no public links. With `inline=1`, PDFs and PNG, JPEG, GIF, WebP and AVIF images open in the browser; everything else is a download.
+- A `file` field can't be `unique`, `indexed`, a title or have a default. With `searchable`, search finds its files by name, not by what is in them.
+- Import doesn't take files: add them to the entries afterwards.
 
 ## Import
 
@@ -187,7 +207,7 @@ Nobody signs up. A sign-in opens the account of the person with that email, or o
 
 | Method | Path | Body | Returns |
 | --- | --- | --- | --- |
-| GET | `/api/app` | | `{ workspace: { name }, access: boolean, user: User, settings: Settings, email: { ready: boolean, senders: { id, email, name }[] }, collections: Collection[], plugins: { pages: PluginPage[], widgets: PluginWidget[], panels: PluginPanel[], actions: PluginAction[], alerts: Array<{ pluginId, collections: string[] }> } }` |
+| GET | `/api/app` | | `{ workspace: { name }, access: boolean, user: User, settings: Settings, email: { ready: boolean, senders: { id, email, name }[] }, files: { ready: boolean, maxBytes: number }, collections: Collection[], plugins: { pages: PluginPage[], widgets: PluginWidget[], panels: PluginPanel[], actions: PluginAction[], alerts: Array<{ pluginId, collections: string[] }> } }` |
 | GET / PATCH | `/api/settings` | `{ name?, timezone?, currency?, locale?, dateFormat? }` (`locale`: a BCP 47 tag such as `pt-PT`) (`dateFormat`: `DD/MM/YYYY`, `MM/DD/YYYY`, `YYYY-MM-DD`, `DD.MM.YYYY` or `DD-MM-YYYY`) | `Settings` |
 
 ```ts
@@ -304,7 +324,7 @@ The route must declare its `permission`, which the tool then needs. The host che
 
 ### Apps with OAuth
 
-An app that works for a person, such as the Cloudflare OS gatekeeper, connects the same way as an assistant and then uses the API under `/api/connect`: `/api/connect/entries/customers` is `/api/entries/customers`. It answers only to `Authorization: Bearer`, never to a session, and reaches only `entries`, `search`, `dashboard`, `schema`, `settings` and `tools`. An app that changes collections, fields or settings asks for the `schema` scope, not `admin`. API tokens work there too. Behind Cloudflare Access it is the one path to make public for such apps; the rest of the API stays closed. Its changes carry `via: "connect"` in their hooks' `origin`.
+An app that works for a person, such as the Cloudflare OS gatekeeper, connects the same way as an assistant and then uses the API under `/api/connect`: `/api/connect/entries/customers` is `/api/entries/customers`. It answers only to `Authorization: Bearer`, never to a session, and reaches only `entries`, `files`, `search`, `dashboard`, `schema`, `settings` and `tools`. An app that changes collections, fields or settings asks for the `schema` scope, not `admin`. API tokens work there too. Behind Cloudflare Access it is the one path to make public for such apps; the rest of the API stays closed. Its changes carry `via: "connect"` in their hooks' `origin`.
 
 Plugins' tools, for apps that do not speak MCP:
 

@@ -28,6 +28,9 @@ type Query = Record<string, string | number | boolean | null | undefined>;
 interface RequestOptions {
 	method?: "GET" | "POST" | "PATCH" | "DELETE";
 	body?: unknown;
+	/** Sent as the body, as it is. */
+	file?: File;
+	signal?: AbortSignal;
 	query?: Query;
 	/** Sign-in calls answer 401 for a bad token; that is an error to show, not a lost session. */
 	noAuthRedirect?: boolean;
@@ -53,12 +56,17 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
 	const init: RequestInit = {
 		method: opts.method ?? "GET",
 		credentials: "same-origin",
+		signal: opts.signal,
 		// The last one has Cloudflare Access answer 401 when its session ends, not redirect to a page fetch can't follow.
 		headers: { "X-CRM-Request": "1", Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
 	};
 	if (opts.body !== undefined) {
 		(init.headers as Record<string, string>)["Content-Type"] = "application/json";
 		init.body = JSON.stringify(opts.body);
+	}
+	if (opts.file) {
+		(init.headers as Record<string, string>)["Content-Type"] = opts.file.type || "application/octet-stream";
+		init.body = opts.file;
 	}
 
 	let res: Response;

@@ -3,13 +3,14 @@ import { validateManifest } from "../src/plugins/define.js";
 import type { CatalogEntry } from "../src/plugins/types.js";
 import { TEMPLATES, type WorkspaceTemplate } from "../src/schema/defaults.js";
 import { WorkspaceRuntime, type LogEntry, type WorkspaceOptions } from "../src/workspace/runtime.js";
-import { localCustomers, localSandboxRunner, nodeSqliteDriver } from "../src/testing/node-sqlite.js";
+import { localCustomers, localFiles, localSandboxRunner, nodeSqliteDriver } from "../src/testing/node-sqlite.js";
 
 type Envelope<T> = { success: boolean; data: T; error: { code: string; message: string; details?: any } };
 
 export interface TestWorkspace {
 	rt: WorkspaceRuntime;
 	customers: ReturnType<typeof localCustomers>;
+	files: ReturnType<typeof localFiles>;
 	token: string;
 	logs: LogEntry[];
 	clock: { now: number };
@@ -27,6 +28,7 @@ export async function createWorkspace(
 	const logs: LogEntry[] = [];
 	const clock = { now: Date.parse("2026-06-01T10:00:00Z") };
 	const customers = localCustomers();
+	const files = localFiles();
 	let rt!: WorkspaceRuntime;
 	rt = new WorkspaceRuntime({
 		db: nodeSqliteDriver(),
@@ -37,6 +39,7 @@ export async function createWorkspace(
 		codeRunner: opts.codeRunner,
 		encryptionKey: opts.encryptionKey ?? `crm_enc_v1_${"A".repeat(43)}`,
 		email: opts.email,
+		files,
 		providers: opts.providers,
 		access: opts.access,
 		endSessions: opts.endSessions,
@@ -55,7 +58,7 @@ export async function createWorkspace(
 		return { status: res.status, body: (await res.json()) as never };
 	};
 	const session = (email = "owner@acme.test") => ({ [USER_HEADER]: rt.auth.byEmail(email)!.id });
-	return { rt, customers, token, logs, clock, api, raw, session };
+	return { rt, customers, files, token, logs, clock, api, raw, session };
 }
 
 export function bundle(manifest: Record<string, unknown>, code: string): CatalogEntry {

@@ -2,9 +2,10 @@ import { Badge } from "@cloudflare/kumo";
 import { CheckIcon } from "@phosphor-icons/react";
 import { href } from "../lib/app";
 import { formatValue, isEmpty } from "../lib/format";
-import type { Field, Settings } from "../lib/types";
+import type { Field, FileRef, Settings } from "../lib/types";
 import { AppLink } from "./AppLink";
 import { useEntryTitle } from "./EntryPicker";
+import { FileLinks, type FileOwner } from "./Files";
 
 function RefLabel({ collection, id }: { collection: string; id: string }) {
 	const title = useEntryTitle(collection, id);
@@ -24,8 +25,8 @@ function optionLabel(value: unknown): string {
 	return String(value).replace(/_/g, " ");
 }
 
-/** A field value for tables and summaries. */
-export function ValueView({ field, value, settings }: { field: Field; value: unknown; settings?: Settings }) {
+/** A field value for tables and summaries. Files need the entry they are on to open. */
+export function ValueView({ field, value, settings, entry }: { field: Field; value: unknown; settings?: Settings; entry?: FileOwner }) {
 	if (isEmpty(value)) return <span className="text-kumo-inactive">—</span>;
 	switch (field.type) {
 		case "select":
@@ -40,6 +41,8 @@ export function ValueView({ field, value, settings }: { field: Field; value: unk
 					))}
 				</span>
 			);
+		case "file":
+			return <FileLinks files={value as FileRef[]} owner={entry} />;
 		case "boolean":
 			return value ? <CheckIcon className="text-kumo-success" aria-label="Yes" weight="bold" /> : <span className="text-kumo-subtle">No</span>;
 		case "reference":

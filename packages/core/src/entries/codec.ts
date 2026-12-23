@@ -16,6 +16,7 @@ const PHONE = /^\+?[0-9 ()./-]{3,40}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_TEXT = 1000;
 const MAX_LONG_TEXT = 100_000;
+const MAX_FILES = 20;
 
 function isEmpty(value: unknown): boolean {
 	return value === undefined || value === null || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
@@ -107,6 +108,13 @@ function normalise(field: FieldDef, value: unknown, issues: Issue[]): unknown {
 				return fail("Must be JSON");
 			}
 			return value;
+		case "file": {
+			// Only the ids count: what each file is comes from its upload (see Files.resolve).
+			const ids = Array.isArray(value) ? value.map((v) => (isRecord(v) ? v.id : v)) : [null];
+			if (ids.some((id) => typeof id !== "string" || !id)) return fail("Must be a list of uploaded files");
+			if (ids.length > MAX_FILES) return fail(`At most ${MAX_FILES} files`);
+			return ids.map((id) => ({ id }));
+		}
 	}
 }
 
@@ -173,7 +181,7 @@ export function searchText(def: CollectionDef, data: Record<string, unknown>): {
 	const title = def.titleField ? String(data[def.titleField] ?? "") : "";
 	const body = def.fields
 		.filter((f) => f.searchable && f.slug !== def.titleField)
-		.map((f) => data[f.slug])
+		.map((f) => (f.type === "file" && Array.isArray(data[f.slug]) ? (data[f.slug] as Array<{ name: string }>).map((file) => file.name).join(" ") : data[f.slug]))
 		.filter((v) => typeof v === "string" && v !== "")
 		.join(" ");
 	return { title, body };

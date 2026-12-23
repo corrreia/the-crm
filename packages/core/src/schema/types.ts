@@ -19,6 +19,7 @@ export const FIELD_TYPES = [
 	"multiSelect",
 	"reference",
 	"json",
+	"file",
 ] as const;
 
 export type FieldType = (typeof FIELD_TYPES)[number];
@@ -42,6 +43,8 @@ export const COLUMN_TYPES: Record<FieldType, ColumnType> = {
 	multiSelect: "JSON",
 	reference: "TEXT",
 	json: "JSON",
+	// A list of { id, name, size, type }; the bytes are in the FileStore.
+	file: "JSON",
 };
 
 /**
@@ -63,6 +66,7 @@ export const PROJECTED_TYPES: ReadonlySet<FieldType> = new Set<FieldType>([
 	"select",
 	"multiSelect",
 	"reference",
+	"file",
 ]);
 
 export interface FieldDef {

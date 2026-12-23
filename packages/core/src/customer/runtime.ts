@@ -8,7 +8,8 @@ import { parseJson } from "../util.js";
 /** A change the directory must mirror. */
 export type IndexOp =
 	| { kind: "upsert"; collection: string; row: Record<string, SqlValue>; search: { title: string; body: string } }
-	| { kind: "delete"; collection: string; id: string; customerId: string }
+	/** `moved`: it lives on with another customer. */
+	| { kind: "delete"; collection: string; id: string; customerId: string; moved?: boolean }
 	| { kind: "purge"; customerId: string };
 
 export type Related = Record<string, { items: Entry[]; total: number }>;
@@ -28,7 +29,7 @@ export type CustomerOp =
 			deletedAt?: string | null;
 			expectedVersion?: number;
 	  }
-	| { op: "delete"; collection: string; id: string }
+	| { op: "delete"; collection: string; id: string; moved?: boolean }
 	/** A new customer and everything it owns, in one transaction. */
 	| { op: "import"; entries: Array<{ collection: string; id: string; values: Record<string, unknown> }>; createdBy: string | null; now: string }
 	| { op: "purge" }
@@ -226,7 +227,7 @@ export class CustomerRuntime {
 			case "delete": {
 				if (op.collection === CUSTOMERS) throw new CrmError("VALIDATION_ERROR", "Purge the customer instead");
 				const deleted = this.table(op.collection).delete(op.id);
-				if (deleted) this.queue(ops, { kind: "delete", collection: op.collection, id: op.id, customerId: this.customerId()! });
+				if (deleted) this.queue(ops, { kind: "delete", collection: op.collection, id: op.id, customerId: this.customerId()!, ...(op.moved && { moved: true }) });
 				return deleted;
 			}
 			case "purge": {

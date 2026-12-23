@@ -25,6 +25,7 @@ export const FIELD_TYPES: Array<{ value: FieldType; label: string; help: string 
 	{ value: "select", label: "Choice", help: "One of a list of options" },
 	{ value: "multiSelect", label: "Multiple choice", help: "Any of a list of options" },
 	{ value: "reference", label: "Link to entry", help: "Points at an entry of another collection, like a plan" },
+	{ value: "file", label: "File", help: "PDFs, photos and other documents" },
 	{ value: "json", label: "JSON", help: "Structured data for integrations" },
 ];
 
@@ -203,8 +204,8 @@ export function FieldDialog({
 					value={d.type}
 					disabled={editing}
 					description={typeHelp}
-					onValueChange={(v) => v && set({ type: v as FieldType, defaultValue: null })}
-					items={FIELD_TYPES.map((t) => ({ value: t.value, label: t.label }))}
+					onValueChange={(v) => v && set({ type: v as FieldType, defaultValue: null, ...(v === "file" && { unique: false, indexed: false }) })}
+					items={FIELD_TYPES.filter((t) => t.value !== "file" || app.files.ready || d.type === "file").map((t) => ({ value: t.value, label: t.label }))}
 				/>
 				{d.type === "reference" && (
 					<Select
@@ -243,14 +244,14 @@ export function FieldDialog({
 
 			<Input label="Help text" description="Shown under the input." value={d.description} onChange={(e) => set({ description: e.target.value })} error={errors.description} />
 
-			{d.type !== "reference" && (
+			{d.type !== "reference" && d.type !== "file" && (
 				<FieldInput field={draftField(d)} value={d.defaultValue} onChange={(v) => set({ defaultValue: v })} error={errors.defaultValue} />
 			)}
 
 			<div className="grid grid-cols-1 gap-3 rounded-lg bg-kumo-recessed p-4 sm:grid-cols-2">
 				<Switch label="Required" checked={d.required} onCheckedChange={(c) => set({ required: c })} />
-				<Switch label="Unique" checked={d.unique} onCheckedChange={(c) => set({ unique: c })} />
-				<Switch label="Filter and sort in lists" checked={d.indexed} onCheckedChange={(c) => set({ indexed: c })} />
+				{d.type !== "file" && <Switch label="Unique" checked={d.unique} onCheckedChange={(c) => set({ unique: c })} />}
+				{d.type !== "file" && <Switch label="Filter and sort in lists" checked={d.indexed} onCheckedChange={(c) => set({ indexed: c })} />}
 				<Switch label="Include in search" checked={d.searchable} onCheckedChange={(c) => set({ searchable: c })} />
 			</div>
 		</ModalFrame>

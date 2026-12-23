@@ -43,7 +43,7 @@ function initialValues(collection: Collection, entry: Entry | null): Values {
 	return out;
 }
 
-const WIDE: Field["type"][] = ["longText", "json", "multiSelect"];
+const WIDE: Field["type"][] = ["longText", "json", "multiSelect", "file"];
 
 /** The customer's first email field that has something in it. */
 function emailOf(collection: Collection, entry: Entry): string {
@@ -124,7 +124,7 @@ function RelatedSection({ child, customerId, related }: { child: Collection; cus
 									</Table.Cell>
 									{columns.map((f) => (
 										<Table.Cell key={f.slug} className="max-w-56 truncate">
-											<ValueView field={f} value={e.data[f.slug]} settings={app.settings} />
+											<ValueView field={f} value={e.data[f.slug]} settings={app.settings} entry={e} />
 										</Table.Cell>
 									))}
 									<Table.Cell className="w-32 whitespace-nowrap text-right text-kumo-subtle">{relativeTime(e.updatedAt)}</Table.Cell>
@@ -229,6 +229,8 @@ function EntryEditor({ collection, entry, presetCustomer }: { collection: Collec
 	// Entries open to read; editing is a deliberate step. A new entry is all editing.
 	const [mode, setMode] = useState<"view" | "edit">(isNew ? "edit" : "view");
 	const editing = mode === "edit";
+	const [uploading, setUploading] = useState<Record<string, boolean>>({});
+	const waiting = Object.values(uploading).some(Boolean);
 
 	const changed = useMemo(() => fields.filter((f) => !sameFormValue(values[f.slug] ?? null, base[f.slug] ?? null)), [fields, values, base]);
 	const customerChanged = collection.scope === "child" && customerId !== baseCustomer;
@@ -306,8 +308,8 @@ function EntryEditor({ collection, entry, presetCustomer }: { collection: Collec
 	}, [entry?.id, entry?.version]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	const submit = useCallback(() => {
-		if (editable && editing && dirty && !save.isPending) save.mutate();
-	}, [editable, editing, dirty, save]);
+		if (editable && editing && dirty && !waiting && !save.isPending) save.mutate();
+	}, [editable, editing, dirty, waiting, save]);
 	useHotkey("s", submit, editable && editing);
 
 	const discard = () => {
@@ -318,6 +320,7 @@ function EntryEditor({ collection, entry, presetCustomer }: { collection: Collec
 	};
 	const cancelEdit = () => {
 		discard();
+		setUploading({});
 		setMode("view");
 	};
 
@@ -454,7 +457,7 @@ function EntryEditor({ collection, entry, presetCustomer }: { collection: Collec
 							</Button>
 						)}
 						{editable && editing && (
-							<Button variant="primary" icon={FloppyDiskIcon} loading={save.isPending} disabled={!dirty} onClick={submit}>
+							<Button variant="primary" icon={FloppyDiskIcon} loading={save.isPending} disabled={!dirty || waiting} onClick={submit}>
 								{isNew ? "Create" : "Save"}
 							</Button>
 						)}
@@ -534,6 +537,7 @@ function EntryEditor({ collection, entry, presetCustomer }: { collection: Collec
 											field={f}
 											value={values[f.slug] ?? null}
 											onChange={(v) => setValues((s) => ({ ...s, [f.slug]: v }))}
+											onBusy={(busy) => setUploading((s) => ({ ...s, [f.slug]: busy }))}
 											error={errors[f.slug]}
 											disabled={!editable}
 										/>

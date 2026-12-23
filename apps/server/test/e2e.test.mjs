@@ -193,6 +193,35 @@ test("custom fields reach existing customers", async () => {
 	assert.equal(updated.body.data.data.segment, "smb");
 });
 
+test("files stream to R2 and back, and only whole ones are kept", async () => {
+	await api("POST", "/schema/collections/contracts/fields", { slug: "files", label: "Files", type: "file" });
+	const customer = (await api("POST", "/entries/customers", { data: { name: "Filing" } })).body.data;
+	// Larger than what one chunk or a small buffer carries.
+	const bytes = randomBytes(6 * 1024 * 1024);
+	const sent = await fetch(`${ORIGIN}/api/files?name=scan.pdf`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/pdf" }, body: bytes });
+	assert.equal(sent.status, 201);
+	const file = (await sent.json()).data;
+	assert.equal(file.size, bytes.length);
+	const contract = await api("POST", "/entries/contracts", { customerId: customer.id, data: { number: "CT-FILES", files: [file.id] } });
+	assert.deepEqual(contract.body.data?.data.files, [file], JSON.stringify(contract.body));
+
+	const path = `/api/entries/contracts/${contract.body.data.id}/files/${file.id}`;
+	const back = await fetch(`${ORIGIN}${path}?inline=1`, { headers: { authorization: `Bearer ${token}` } });
+	assert.match(back.headers.get("content-disposition"), /^inline/);
+	assert.ok(Buffer.from(await back.arrayBuffer()).equals(bytes));
+	assert.equal((await raw("GET", path)).status, 401);
+
+	// The file goes with the customer, by the directory's alarm.
+	await api("DELETE", `/entries/customers/${customer.id}?permanent=1`);
+	assert.equal((await call("GET", path)).status, 404);
+	const objects = () => {
+		const dir = new URL(`../${PERSIST}/v3/r2/`, import.meta.url);
+		return readdirSync(dir, { recursive: true }).filter((f) => String(f).includes("blobs/")).length;
+	};
+	for (let i = 0; i < 40 && objects() > 0; i++) await wait(250);
+	assert.equal(objects(), 0);
+});
+
 test("sandboxed catalog plugins run through the bridge", async () => {
 	for (const id of ["lead-scoring", "web-forms", "follow-ups"]) {
 		const res = await api("POST", "/plugins", { id });

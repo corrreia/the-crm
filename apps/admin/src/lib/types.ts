@@ -17,7 +17,16 @@ export type FieldType =
 	| "select"
 	| "multiSelect"
 	| "reference"
-	| "json";
+	| "json"
+	| "file";
+
+/** One file of a `file` field. */
+export interface FileRef {
+	id: string;
+	name: string;
+	size: number;
+	type: string;
+}
 
 export interface Field {
 	slug: string;
@@ -201,6 +210,7 @@ export interface AppData {
 	user: User;
 	settings: Settings;
 	email: { ready: boolean; senders: Array<{ id: string; email: string; name: string }> };
+	files: { ready: boolean; maxBytes: number };
 	collections: Collection[];
 	plugins: { pages: PluginPage[]; widgets: PluginWidget[]; panels: PluginPanel[]; actions: PluginAction[]; alerts: Array<{ pluginId: string; collections: string[] }> };
 }

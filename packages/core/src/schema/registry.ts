@@ -52,6 +52,13 @@ function bound(value: unknown, path: string): number | null {
 	return n;
 }
 
+/** Files have no value to compare, and their default would be one file held by every entry. */
+function assertFileRules(type: FieldType, input: FieldInput): void {
+	if (type !== "file") return;
+	for (const key of ["unique", "indexed"] as const) if (flag(input[key])) throw bad("Not for files", key);
+	if (input.defaultValue !== undefined && input.defaultValue !== null && input.defaultValue !== "") throw bad("Not for files", "defaultValue");
+}
+
 /** What `_crm_fields.validation` holds: the type-specific settings of a field. */
 interface FieldSettings {
 	options?: string[];
@@ -202,6 +209,7 @@ export class SchemaRegistry {
 		if (input.titleField !== undefined) {
 			const title = text(input.titleField, "titleField", { max: 63, optional: true });
 			if (title && !def.fields.some((f) => f.slug === title)) throw bad(`No field "${title}"`, "titleField");
+			if (def.fields.some((f) => f.slug === title && f.type === "file")) throw bad("A file can't be the title", "titleField");
 			sets.title_field = title;
 		}
 		if (input.listColumns !== undefined) {
@@ -301,6 +309,7 @@ export class SchemaRegistry {
 		if (def.fields.some((f) => f.slug === slug)) throw new CrmError("FIELD_EXISTS", `A field "${slug}" exists`, 409, { issues: [{ path: "slug", message: "Taken" }] });
 		if (def.fields.length >= MAX_FIELDS) throw new CrmError("TOO_MANY_FIELDS", `A collection can have ${MAX_FIELDS} fields`, 400);
 		const type = fieldType(input.type);
+		assertFileRules(type, input);
 		this.db.transaction(() => {
 			this.insertField(def, {
 				slug,
@@ -357,6 +366,7 @@ export class SchemaRegistry {
 	/** Options, target and bounds from user input, checked for the field's type. */
 	private settings(type: FieldType, input: FieldInput, current?: FieldDef): Settings {
 		const out: Settings = {};
+		if (type === "file") return out;
 		if (type === "select" || type === "multiSelect") {
 			const options = input.options === undefined ? (current?.options ?? []) : input.options;
 			if (!Array.isArray(options)) throw bad("options must be a list", "options");
@@ -396,6 +406,7 @@ export class SchemaRegistry {
 				issues: [{ path: "target", message: "Cannot change" }],
 			});
 		}
+		assertFileRules(field.type, input);
 		const sets: Record<string, SqlValue> = {};
 		if (retype) sets.type = input.type as FieldType;
 		if (input.label !== undefined) sets.label = text(input.label, "label");

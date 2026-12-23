@@ -1,13 +1,14 @@
 import { Checkbox, Input, InputArea, Select, Switch } from "@cloudflare/kumo";
-import type { Field } from "../lib/types";
+import type { Field, FileRef } from "../lib/types";
 import { EntryPicker } from "./EntryPicker";
+import { FileInput } from "./Files";
 import { Fieldset } from "./Page";
 
 /**
  * What an input holds while editing. Numbers, datetimes and JSON stay as the
  * text the user typed until save, so a half-typed value is never lost.
  */
-export type FormValue = string | boolean | string[] | null;
+export type FormValue = string | boolean | string[] | FileRef[] | null;
 
 function pad(n: number): string {
 	return String(n).padStart(2, "0");
@@ -25,6 +26,8 @@ export function toFormValue(field: Field, value: unknown): FormValue {
 			return value === true;
 		case "multiSelect":
 			return Array.isArray(value) ? value.map(String) : [];
+		case "file":
+			return Array.isArray(value) ? (value as FileRef[]) : [];
 		case "reference":
 			return typeof value === "string" && value ? value : null;
 		case "number":
@@ -48,6 +51,7 @@ export function fromFormValue(field: Field, v: FormValue): Parsed {
 		case "boolean":
 			return { ok: true, value: v === true };
 		case "multiSelect":
+		case "file":
 			return { ok: true, value: Array.isArray(v) ? v : [] };
 		case "reference":
 			return { ok: true, value: v || null };
@@ -105,12 +109,15 @@ export function FieldInput({
 	field,
 	value,
 	onChange,
+	onBusy,
 	error,
 	disabled,
 }: {
 	field: Field;
 	value: FormValue;
 	onChange: (v: FormValue) => void;
+	/** While true, the value is not all there yet: a file is uploading. */
+	onBusy?: (busy: boolean) => void;
 	error?: string;
 	disabled?: boolean;
 }) {
@@ -157,7 +164,7 @@ export function FieldInput({
 			);
 		}
 		case "multiSelect": {
-			const selected = new Set(Array.isArray(value) ? value : []);
+			const selected = new Set(Array.isArray(value) ? (value as string[]) : []);
 			return (
 				<Fieldset label={field.label} description={description} error={error}>
 						{(field.options ?? []).map((o) => (
@@ -177,6 +184,8 @@ export function FieldInput({
 				</Fieldset>
 			);
 		}
+		case "file":
+			return <FileInput field={field} value={Array.isArray(value) ? (value as FileRef[]) : []} onChange={onChange} onBusy={onBusy} error={error} disabled={disabled} />;
 		case "reference":
 			return (
 				<EntryPicker

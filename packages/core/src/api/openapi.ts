@@ -34,6 +34,8 @@ function baseSchema(field: FieldDef): JsonSchema {
 			return { type: "string" };
 		case "json":
 			return {};
+		case "file":
+			return { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, size: { type: "integer" }, type: { type: "string" } }, required: ["id"] } };
 	}
 }
 
@@ -43,6 +45,7 @@ function describe(field: FieldDef): string {
 		field.description,
 		field.type === "money" && "An amount in the workspace's currency.",
 		field.type === "reference" && field.target && `The id of an entry of ${field.target}.`,
+		field.type === "file" && "Files, each by the id its upload gave; the ones left out are deleted.",
 		field.unique && "Unique.",
 	]
 		.filter(Boolean)
@@ -134,6 +137,10 @@ interface Operation {
 	form?: boolean;
 	data: Json;
 	status?: number;
+	/** The request body is a file's bytes. */
+	upload?: boolean;
+	/** Answers with a file's bytes, not JSON. */
+	download?: boolean;
 }
 
 const LIST_QUERY: Record<string, Json> = {
@@ -301,6 +308,7 @@ export function openApiDocument(rt: WorkspaceRuntime, origin: string): Json {
 			...((op.description || needs) && { description: [op.description, needs].filter(Boolean).join(" ") }),
 			...(op.needs === "none" && { security: [] }),
 			...(parameters.length && { parameters }),
+			...(op.upload && { requestBody: { required: true, content: { "*/*": { schema: { type: "string", format: "binary" } } } } }),
 			...(op.body && {
 				requestBody: {
 					required: true,
@@ -310,7 +318,7 @@ export function openApiDocument(rt: WorkspaceRuntime, origin: string): Json {
 			responses: {
 				[op.status ?? 200]: {
 					description: "Done",
-					content: { "application/json": { schema: object({ success: { type: "boolean", const: true }, data: op.data }) } },
+					content: op.download ? { "*/*": { schema: { type: "string", format: "binary" } } } : { "application/json": { schema: object({ success: { type: "boolean", const: true }, data: op.data }) } },
 				},
 				default: { $ref: "#/components/responses/Error" },
 			},
@@ -389,6 +397,17 @@ export function openApiDocument(rt: WorkspaceRuntime, origin: string): Json {
 			needs: "entries:read",
 			data: object({ alerts: list(object({ pluginId: str, title: str, description: orNull(str), tone: { ...str, enum: ["danger", "warning", "info", "success"] } })) }),
 		});
+		if (def.fields.some((f) => f.type === "file")) {
+			add("get", `${one}/files/{file}`, {
+				id: `${slug}_file`,
+				tag,
+				summary: `Download a file of a ${single}`,
+				needs: "entries:read",
+				query: { inline: { ...str, enum: ["1"], description: "Show PDFs and images in the browser" } },
+				data: {},
+				download: true,
+			});
+		}
 		if (def.scope === "customer") {
 			add("get", `${one}/timeline`, {
 				id: `${slug}_timeline`,
@@ -440,6 +459,18 @@ export function openApiDocument(rt: WorkspaceRuntime, origin: string): Json {
 		summary: "Counts and recent entries",
 		needs: "entries:read",
 		data: object({ counts: { type: "object", additionalProperties: { type: "integer" } }, recent: list(ref("EntryRef")) }),
+	});
+
+	add("post", "/files", {
+		id: "file_upload",
+		tag: "Files",
+		summary: "Upload a file",
+		description: "The body is the file, with its Content-Type and Content-Length; at most 50 MB. Save an entry with the id in a `file` field within a day, or it is deleted.",
+		needs: "entries:write",
+		query: { name: { ...str, description: "The file's name" } },
+		upload: true,
+		data: object({ id: str, name: str, size: { type: "integer" }, type: str }),
+		status: 201,
 	});
 
 	// ── Tools ──
@@ -517,6 +548,7 @@ export function openApiDocument(rt: WorkspaceRuntime, origin: string): Json {
 			user: ref("User"),
 			settings: ref("Settings"),
 			email: object({ ready: bool, senders: list(object({ id: str, email: str, name: str })) }),
+			files: object({ ready: bool, maxBytes: { type: "integer" } }),
 			collections: list(ref("Collection")),
 			plugins: { type: "object", additionalProperties: true },
 		}),

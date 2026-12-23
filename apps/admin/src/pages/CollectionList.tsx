@@ -332,7 +332,7 @@ function ListView({ collection }: { collection: Collection }) {
 																{e.title}
 															</AppLink>
 														) : (
-															<ValueView field={f} value={e.data[f.slug]} settings={app.settings} />
+															<ValueView field={f} value={e.data[f.slug]} settings={app.settings} entry={e} />
 														)}
 													</Table.Cell>
 												))}

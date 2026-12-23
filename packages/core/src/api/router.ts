@@ -3,6 +3,7 @@ import { can, require as requirePermission, ROLE_NAMES, type Permission, type Pr
 import { networkOf } from "../auth/limiter.js";
 import type { ListQuery } from "../entries/table.js";
 import { CrmError } from "../db/driver.js";
+import { fileResponse, MAX_FILE_BYTES } from "../files/files.js";
 import { testEmail } from "../email/messages.js";
 import type { InvocationScope } from "../plugins/context.js";
 import { accessOf, type InstalledPlugin } from "../plugins/manager.js";
@@ -28,7 +29,7 @@ const MCP_PATH = "/api/mcp";
  */
 const CONNECT = "connect";
 const CONNECT_PATH = `${API_BASE}/${CONNECT}/`;
-const CONNECT_AREAS = new Set(["entries", "search", "dashboard", "schema", "settings", "tools"]);
+const CONNECT_AREAS = new Set(["entries", "files", "search", "dashboard", "schema", "settings", "tools"]);
 /** What a caller nobody knows yet may send. */
 const MAX_OAUTH_BYTES = 64 * 1024;
 const MAX_PUBLIC_BYTES = 1024 * 1024;
@@ -380,6 +381,9 @@ async function route(ctx: Ctx): Promise<Response> {
 		case "entries":
 			if (b) return entryRoutes(ctx);
 			break;
+		case "files":
+			if (!b && method === "POST") return uploadRoute(ctx);
+			break;
 		case "users":
 		case "invites":
 		case "tokens":
@@ -401,6 +405,15 @@ async function route(ctx: Ctx): Promise<Response> {
 			break;
 	}
 	throw notFound(ctx);
+}
+
+/** The body is the file itself, so it can go to storage without being held in memory. */
+async function uploadRoute(ctx: Ctx): Promise<Response> {
+	const principal = need(ctx, "entries:write");
+	const { headers, body } = ctx.request;
+	const length = headers.get("content-length");
+	if (!length || !/^\d+$/.test(length)) throw new CrmError("LENGTH_REQUIRED", "Say how long the file is with Content-Length", 411);
+	return ok(await ctx.rt.files.upload({ name: ctx.url.searchParams.get("name"), type: headers.get("content-type"), size: Number(length), body, createdBy: principal.user.id }), 201);
 }
 
 /** What plugins offer to assistants, for apps that work through the API. */
@@ -458,6 +471,7 @@ function app(ctx: Ctx) {
 		user: userView(ctx.principal!.user),
 		settings: rt.settings(),
 		email: { ready: rt.mailer.ready(), senders: rt.mailer.senders().map(({ id, email, name }) => ({ id, email, name })) },
+		files: { ready: rt.files.ready(), maxBytes: MAX_FILE_BYTES },
 		collections: rt.schema.list().map(collectionView),
 		plugins: {
 			pages: active.flatMap((p) => pagesOf(p.manifest)),
@@ -538,7 +552,7 @@ async function schemaRoutes(ctx: Ctx): Promise<Response> {
 async function entryRoutes(ctx: Ctx): Promise<Response> {
 	const { rt, request, url } = ctx;
 	const method = request.method;
-	const [, collection, id, action] = ctx.parts as [string, string, string?, string?];
+	const [, collection, id, action, file] = ctx.parts as [string, string, string?, string?, string?];
 	const scope = scopeOf(ctx);
 	rt.schema.require(collection);
 
@@ -575,6 +589,10 @@ async function entryRoutes(ctx: Ctx): Promise<Response> {
 	} else if (action === "restore" && method === "POST") {
 		need(ctx, "entries:write");
 		return ok(await rt.entries.restore(collection, id));
+	} else if (action === "files" && file && method === "GET") {
+		need(ctx, "entries:read");
+		const at = rt.entries.locate(collection, id);
+		return fileResponse(await rt.files.open(collection, at.id, file), url.searchParams.get("inline") === "1");
 	} else if (action === "alerts" && method === "GET") {
 		need(ctx, "entries:read");
 		return ok({ alerts: await entryAlerts(rt, collection, id, ctx.principal) });

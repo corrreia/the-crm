@@ -279,6 +279,26 @@ export const WORKSPACE_MIGRATIONS: Array<(db: SqlDriver) => void> = [
 		// Deleted collections and fields; an empty field means the whole collection.
 		db.run(`CREATE TABLE _crm_dropped (collection TEXT NOT NULL, field TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (collection, field))`);
 	},
+	// Which entry each uploaded file belongs to. `due_at`: when its bytes are deleted; null while an entry holds it.
+	(db) => {
+		db.run(`CREATE TABLE _crm_files (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			size INTEGER NOT NULL,
+			type TEXT NOT NULL,
+			created_by TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			due_at INTEGER,
+			collection TEXT,
+			entry_id TEXT,
+			customer_id TEXT,
+			field TEXT
+		)`);
+		db.run(`CREATE INDEX _crm_files_entry ON _crm_files (entry_id)`);
+		db.run(`CREATE INDEX _crm_files_customer ON _crm_files (customer_id)`);
+		db.run(`CREATE INDEX _crm_files_field ON _crm_files (collection, field)`);
+		db.run(`CREATE INDEX _crm_files_due ON _crm_files (due_at) WHERE due_at IS NOT NULL`);
+	},
 ];
 
 export const CUSTOMER_MIGRATIONS: Array<(db: SqlDriver) => void> = [

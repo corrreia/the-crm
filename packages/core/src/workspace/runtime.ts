@@ -8,6 +8,7 @@ import { CrmError, one, type SqlDriver } from "../db/driver.js";
 import { migrate, WORKSPACE_MIGRATIONS } from "../db/migrations.js";
 import { type EmailTransport, Mailer } from "../email/mailer.js";
 import { Outbox } from "../events/outbox.js";
+import { Files, type FileStore } from "../files/files.js";
 import { nextRun } from "../plugins/cron.js";
 import { PluginManager } from "../plugins/manager.js";
 import { SecretBox } from "../plugins/secrets.js";
@@ -48,6 +49,8 @@ export interface WorkspaceOptions {
 	encryptionKey?: string;
 	/** The deployment's way to send email. Without one, a plugin has to. */
 	email?: EmailTransport | null;
+	/** Keeps the bytes of `file` fields. Without one, files can't be uploaded. */
+	files?: FileStore | null;
 	/** Accounts from elsewhere people can sign in with, for the app to offer. */
 	providers?: Array<{ id: string; label: string }>;
 	/** Cloudflare Access signs people in, so the workspace's own ways are off. */
@@ -99,6 +102,7 @@ export class WorkspaceRuntime {
 	readonly templates: WorkspaceTemplate[];
 	readonly outbox: Outbox;
 	readonly entries: EntryService;
+	readonly files: Files;
 	readonly customers: (customerId: string) => CustomerClient;
 	readonly now: () => number;
 	private readonly fetchImpl: typeof fetch;
@@ -127,6 +131,7 @@ export class WorkspaceRuntime {
 		this.plugins = new PluginManager(this, options.catalog ?? [], options.sandbox ?? null);
 		this.codeRunner = options.codeRunner ?? null;
 		this.outbox = new Outbox(this);
+		this.files = new Files(this, options.files ?? null);
 		this.entries = new EntryService(this);
 		// A migration can change the schema; the directory's tables must follow before anything reads them.
 		if (this.meta("tables_version") !== String(this.schema.version()) && this.schema.list().length) this.entries.syncTables();
@@ -277,12 +282,13 @@ export class WorkspaceRuntime {
 	async tick(): Promise<number | null> {
 		await this.runDueCron();
 		await this.outbox.drain();
+		await this.files.sweep();
 		return this.nextWake();
 	}
 
 	nextWake(): number | null {
 		const cron = one(this.db, `SELECT MIN(next_run_at) AS t FROM _crm_cron`)?.t;
-		const times = [cron == null ? null : Number(cron), this.outbox.nextDue()].filter((t): t is number => t !== null);
+		const times = [cron == null ? null : Number(cron), this.outbox.nextDue(), this.files.nextDue()].filter((t): t is number => t !== null);
 		return times.length ? Math.min(...times) : null;
 	}
 

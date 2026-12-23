@@ -1,4 +1,4 @@
-import type { Field, Settings } from "./types";
+import type { FileRef, Field, Settings } from "./types";
 
 function partsIn(date: Date, timeZone: string | undefined) {
 	const fmt = new Intl.DateTimeFormat("en-GB", {
@@ -119,11 +119,19 @@ export function formatValue(field: Field, value: unknown, settings?: Settings): 
 			return formatDateTime(String(value), settings);
 		case "multiSelect":
 			return Array.isArray(value) ? value.join(", ") : String(value);
+		case "file":
+			return Array.isArray(value) ? (value as FileRef[]).map((f) => f.name).join(", ") : String(value);
 		case "json":
 			return JSON.stringify(value);
 		default:
 			return String(value);
 	}
+}
+
+export function formatBytes(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	const mb = bytes / 1024 / 1024;
+	return mb < 1 ? `${Math.round(bytes / 1024)} KB` : `${mb < 10 ? Math.round(mb * 10) / 10 : Math.round(mb)} MB`;
 }
 
 export function initials(name: string | null | undefined, fallback = "?"): string {

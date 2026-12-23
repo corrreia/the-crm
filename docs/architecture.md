@@ -21,6 +21,7 @@ the-crm is a CRM for businesses that sell to people (B2C), to companies (B2B), o
 
 - **WorkspaceDO**, `idFromName("workspace")`: the directory, and the only object the edge talks to. Every API request goes to it: it checks permissions, runs `before` hooks, calls the customer's object, updates the index, and queues `after` hooks.
 - **CustomerDO**, `idFromName(customerId)`: everything one customer owns, in real typed tables, one column per field. A million customers are a million objects, each awake only while someone works on that customer. Only the directory calls it. Customers share no database.
+- **R2** (`FILES`): the bytes of the files people attach to entries, each under its id. Nothing reads it but the WorkspaceDO.
 - **D1** (`AUTH_DB`): who is signed in. It is Better Auth's, and holds nothing about customers.
 
 ### Ids
@@ -49,6 +50,12 @@ A CustomerDO keeps its storage small, since there are millions of them: it store
 4. If the directory never confirms (it crashed between steps 2 and 3), the CustomerDO's alarm resends the change after 30 seconds. Changes carry the entry's version, so a late or repeated change never overwrites a newer one, and a delete names its customer, so it cannot remove an entry that has moved to another customer.
 
 A `child` entry moves to another customer when an update changes its `customerId`: the directory copies it into the new customer's object and deletes it from the old one. `POST /api/customers/<id>/reindex` rebuilds a customer's index rows from its object.
+
+### Files
+
+An entry's `file` field holds each file's id, name, size and type. The directory's `_crm_files` has a row per file: which entry and customer hold it, and `due_at`, when its bytes are deleted. An upload streams through the WorkspaceDO to R2, never held in memory, and is due in a day until an entry is saved with it.
+
+R2 and the databases share no transaction, so the order is what keeps them right. A file is claimed for its entry before the entry is written, and let go only after: a crash in between can leave a file too many, never an entry whose file is gone. Files of deleted entries and customers become due as the directory applies the index change, which the CustomerDO resends until confirmed, so those are not missed either. The WorkspaceDO's alarm deletes what is due, and a file that is due can no longer be claimed.
 
 ### Limits
 

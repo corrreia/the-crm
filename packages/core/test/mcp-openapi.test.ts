@@ -352,8 +352,8 @@ describe("OpenAPI", () => {
 			const row = /^\| ((?:GET|POST|PATCH|DELETE)(?: \/ (?:GET|POST|PATCH|DELETE))*) \| `\/api([^`?]+)/.exec(line);
 			if (!row) continue;
 			const path = row[2]!;
-			// The timeline is only for customers.
-			const slugs = path.endsWith("/timeline") ? ["customers"] : t.rt.schema.list().map((c) => c.slug);
+			// The timeline is only for customers, and downloads for collections with files, which the template has none of.
+			const slugs = path.endsWith("/timeline") ? ["customers"] : path.includes("/files/") ? [] : t.rt.schema.list().map((c) => c.slug);
 			for (const method of row[1]!.split(" / ")) {
 				for (const p of path.startsWith("/entries/:collection") ? slugs.map((s) => path.replace(":collection", s)) : [path]) documented.add(`${method} ${p.replace(/:\w+/g, ":x")}`);
 			}

@@ -76,6 +76,7 @@ export class EntryService {
 		const all = this.rt.schema.list();
 		EntryTable.sync(this.rt.db, all.filter((d) => !livesInCustomer(d)), "global");
 		EntryTable.sync(this.rt.db, all.filter(livesInCustomer), "projection");
+		this.rt.files.dropFieldless(all);
 		this.rt.setMeta("tables_version", String(this.rt.schema.version()));
 		this.tablesVersion = -1;
 	}
@@ -106,6 +107,7 @@ export class EntryService {
 		this.rt.db.transaction(() => {
 			for (const op of ops) {
 				if (op.kind === "purge") {
+					this.rt.files.dropCustomer(op.customerId);
 					for (const def of this.rt.schema.list().filter(livesInCustomer)) {
 						const name = q(this.table(def).name);
 						for (const row of this.rt.db.all(`SELECT id FROM ${name} WHERE customer_id = ?`, [op.customerId])) this.unindexSearch(def.slug, String(row.id));
@@ -113,6 +115,7 @@ export class EntryService {
 					}
 					continue;
 				}
+				if (op.kind === "delete" && !op.moved) this.rt.files.dropEntry(op.id);
 				const def = this.rt.schema.get(op.collection);
 				if (!def || !livesInCustomer(def)) continue;
 				const table = this.table(def);
@@ -125,6 +128,7 @@ export class EntryService {
 				// Same version, same content: a customer's object resending what the directory already has.
 				if (current && Number(current.version) >= Number(op.row.version)) continue;
 				table.upsert(op.row);
+				if (op.row.customer_id != null) this.rt.files.moved(String(op.row.id), String(op.row.customer_id));
 				this.indexSearch(def.slug, String(op.row.id), op.row.deleted_at == null ? op.search : null);
 			}
 		});
@@ -289,31 +293,30 @@ export class EntryService {
 		const def = this.rt.schema.require(collection);
 		const id = ulid(this.rt.now());
 		const customerId = def.scope === "customer" ? id : def.scope === "child" ? this.requireCustomer(input.customerId) : null;
-		const validated = validateData(def, input.data ?? {}, "create");
+		const files = (values: Record<string, unknown>) => this.rt.files.resolve(def, values, id);
+		const validated = files(validateData(def, input.data ?? {}, "create"));
 		const data = await this.runBefore<"entry:beforeSave", Record<string, unknown>>(
 			"entry:beforeSave",
 			{ collection, isNew: true, customerId, data: validated, previous: null, origin: scope.origin },
 			"data",
 			scope,
 		);
-		const values = data === validated ? validated : validateData(def, data, "create");
+		const values = data === validated ? validated : files(validateData(def, data, "create"));
 		this.checkUnique(def, values, null);
 		this.checkReferences(def, values);
 		const now = nowIso(this.rt.now);
 		const createdBy = opts.createdBy ?? null;
 
-		let entry: Entry;
-		if (customerId) {
-			entry = await this.call<Entry>(customerId, { op: "create", collection, id, values, createdBy, now });
-		} else {
-			entry = this.rt.db.transaction(() => {
+		const entry = await this.rt.files.attaching(def, id, customerId, values, async () => {
+			if (customerId) return this.call<Entry>(customerId, { op: "create", collection, id, values, createdBy, now });
+			return this.rt.db.transaction(() => {
 				const table = this.table(def);
 				table.insert({ ...table.encodeData(values), id, customer_id: null, created_by: createdBy, created_at: now, updated_at: now, deleted_at: null, version: 1 });
 				const created = table.toEntry(table.getRow(id)!);
 				this.indexSearch(collection, id, searchText(def, created.data));
 				return created;
 			});
-		}
+		});
 		this.rt.db.transaction(() =>
 			this.rt.outbox.enqueue("entry:afterSave", { collection, entry, previous: null, isNew: true, changes: Object.keys(entry.data), origin: scope.origin }, scope),
 		);
@@ -334,18 +337,22 @@ export class EntryService {
 			if (at.def.scope !== "child") throw validationError([{ path: "customerId", message: "Only entries that belong to a customer can move" }]);
 			moveTo = this.requireCustomer(input.customerId);
 		}
-		const validated = validateData(at.def, input.data ?? {}, "update");
+		const files = (values: Record<string, unknown>) => this.rt.files.resolve(at.def, values, at.id, previous.data);
+		const validated = files(validateData(at.def, input.data ?? {}, "update"));
 		const data = await this.runBefore<"entry:beforeSave", Record<string, unknown>>(
 			"entry:beforeSave",
 			{ collection, id: at.id, isNew: false, customerId: moveTo ?? at.customerId, data: validated, previous, origin: scope.origin },
 			"data",
 			scope,
 		);
-		const values = data === validated ? validated : validateData(at.def, data, "update");
+		const values = data === validated ? validated : files(validateData(at.def, data, "update"));
 		this.checkUnique(at.def, values, at.id);
 		this.checkReferences(at.def, values);
 
-		let entry = await this.write(at, { values, now: nowIso(this.rt.now), expectedVersion: previous.version });
+		let entry = await this.rt.files.attaching(at.def, at.id, at.customerId, values, () =>
+			this.write(at, { values, now: nowIso(this.rt.now), expectedVersion: previous.version }),
+		);
+		this.rt.files.dropRemoved(at.def, at.id, previous.data, entry.data);
 		if (moveTo) entry = await this.move(at, moveTo);
 		const changes = changedKeys(previous.data, entry.data);
 		if (moveTo) changes.push("customerId");
@@ -359,7 +366,7 @@ export class EntryService {
 	private async move(at: Located, toCustomer: string): Promise<Entry> {
 		const row = await this.call<Record<string, SqlValue>>(at.customerId!, { op: "getRow", collection: at.def.slug, id: at.id });
 		const entry = await this.call<Entry>(toCustomer, { op: "insertRow", collection: at.def.slug, row });
-		await this.call<boolean>(at.customerId!, { op: "delete", collection: at.def.slug, id: at.id });
+		await this.call<boolean>(at.customerId!, { op: "delete", collection: at.def.slug, id: at.id, moved: true });
 		return entry;
 	}
 
@@ -405,6 +412,7 @@ export class EntryService {
 		else {
 			this.rt.db.transaction(() => {
 				this.table(at.def).delete(at.id);
+				this.rt.files.dropEntry(at.id);
 				this.indexSearch(collection, at.id, null);
 			});
 		}
@@ -437,6 +445,8 @@ export class EntryService {
 			const add = (def: CollectionDef, data: unknown, path: string, id: string) => {
 				try {
 					const values = validateData(def, data ?? {}, "create");
+					const file = def.fields.find((f) => f.type === "file" && values[f.slug]);
+					if (file) throw validationError([{ path: file.slug, message: "Add files once the entry is imported" }]);
 					this.checkUnique(def, values, null);
 					this.checkReferences(def, values);
 					entries.push({ collection: def.slug, id, values });

@@ -13,6 +13,7 @@ import {
 	type CustomerRequest,
 	type CustomerResponse,
 	type EmailTransport,
+	type FileStore,
 	type IndexOp,
 	type WorkspaceTemplate,
 } from "@the-crm/core";
@@ -41,6 +42,8 @@ export interface CrmEnv {
 	EMAIL?: SendEmail;
 	/** What email is from until an admin adds an address; on a domain set up for Email Sending. */
 	EMAIL_FROM?: string;
+	/** Keeps the files people attach to entries. Without it, files can't be uploaded. */
+	FILES?: R2Bucket;
 	/** Static assets: the app, built. */
 	ASSETS?: Fetcher;
 }
@@ -137,6 +140,20 @@ function cloudflareEmail(env: CrmEnv): EmailTransport | null {
 	};
 }
 
+function r2Files(bucket: R2Bucket | undefined): FileStore | null {
+	if (!bucket) return null;
+	return {
+		async put(id, body, size) {
+			// R2 takes a stream only when it knows the length; one that turns out shorter or longer fails.
+			await bucket.put(id, body.pipeThrough(new FixedLengthStream(size)));
+		},
+		async get(id) {
+			return (await bucket.get(id))?.body ?? null;
+		},
+		delete: (ids) => bucket.delete(ids),
+	};
+}
+
 export function createCrm<Env extends CrmEnv = CrmEnv>(config: CrmConfig<Env> = {}) {
 	const catalog = config.catalog ?? [];
 
@@ -171,6 +188,7 @@ export function createCrm<Env extends CrmEnv = CrmEnv>(config: CrmConfig<Env> = 
 				codeRunner: WorkerLoaderCode.fromEnv(this.env),
 				encryptionKey: this.env.ENCRYPTION_KEY,
 				email: cloudflareEmail(this.env),
+				files: r2Files(this.env.FILES),
 				providers: providersOf(this.env).map(({ id, label }) => ({ id, label })),
 				access: accessOf(this.env) !== null,
 				endSessions: (userId: string) => endSessions(this.env.AUTH_DB, userId),

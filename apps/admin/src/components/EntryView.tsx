@@ -11,7 +11,7 @@ import { AppLink } from "./AppLink";
 import { ErrorState } from "./Page";
 import { ValueView } from "./ValueView";
 
-const WIDE: Field["type"][] = ["longText", "json", "multiSelect"];
+const WIDE: Field["type"][] = ["longText", "json", "multiSelect", "file"];
 
 /** The fields that matter most, large, in one strip. */
 export function Highlights({ fields, entry }: { fields: Field[]; entry: Entry }) {
@@ -23,7 +23,7 @@ export function Highlights({ fields, entry }: { fields: Field[]; entry: Entry })
 				<div key={f.slug} className="min-w-0 bg-kumo-base px-5 py-3.5">
 					<div className="truncate text-xs text-kumo-subtle">{f.label}</div>
 					<div className="mt-1 truncate text-lg font-medium text-kumo-default">
-						<ValueView field={f} value={entry.data[f.slug]} settings={app.settings} />
+						<ValueView field={f} value={entry.data[f.slug]} settings={app.settings} entry={entry} />
 					</div>
 				</div>
 			))}
@@ -41,7 +41,7 @@ export function DetailsList({ fields, entry, columns = 2 }: { fields: Field[]; e
 				<div key={f.slug} className={cn("min-w-0", columns === 2 && WIDE.includes(f.type) && "md:col-span-2")}>
 					<dt className="text-xs text-kumo-subtle">{f.label}</dt>
 					<dd className={cn("mt-1 text-sm text-kumo-default", f.type === "longText" ? "whitespace-pre-wrap" : "break-words")}>
-						<ValueView field={f} value={entry.data[f.slug]} settings={app.settings} />
+						<ValueView field={f} value={entry.data[f.slug]} settings={app.settings} entry={entry} />
 					</dd>
 				</div>
 			))}
@@ -116,7 +116,7 @@ function TimelineRow({ item, collection }: { item: TimelineItem; collection: Col
 					{fields.map((f) =>
 						item.entry.data[f.slug] == null || item.entry.data[f.slug] === "" ? null : (
 							<span key={f.slug} className="inline-flex items-center gap-1">
-								<ValueView field={f} value={item.entry.data[f.slug]} settings={app.settings} />
+								<ValueView field={f} value={item.entry.data[f.slug]} settings={app.settings} entry={item.entry} />
 							</span>
 						),
 					)}

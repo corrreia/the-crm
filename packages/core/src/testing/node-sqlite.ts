@@ -7,6 +7,7 @@ import type { SandboxRunner } from "../plugins/sandbox.js";
 import type { PluginManager } from "../plugins/manager.js";
 import { CustomerRuntime } from "../customer/runtime.js";
 import type { CustomerClient } from "../workspace/runtime.js";
+import type { FileStore } from "../files/files.js";
 
 /** A SqlDriver over node:sqlite, for tests and local tooling. */
 export function nodeSqliteDriver(path = ":memory:"): SqlDriver & { close(): void } {
@@ -78,6 +79,26 @@ export function nodeD1(): AuthDatabase & { sqlite: DatabaseSync } {
 		},
 		async exec(sql) {
 			db.exec(sql);
+		},
+	};
+}
+
+/** Files in memory, refusing a body of another length as R2 does. */
+export function localFiles(): FileStore & { bytes: Map<string, Uint8Array> } {
+	const bytes = new Map<string, Uint8Array>();
+	return {
+		bytes,
+		async put(id, body, size) {
+			const content = new Uint8Array(await new Response(body as BodyInit).arrayBuffer());
+			if (content.length !== size) throw new TypeError("The body is not as long as it said");
+			bytes.set(id, content);
+		},
+		async get(id) {
+			const content = bytes.get(id);
+			return content ? (new Response(content.slice()).body as ReadableStream<Uint8Array>) : null;
+		},
+		async delete(ids) {
+			for (const id of ids) bytes.delete(id);
 		},
 	};
 }

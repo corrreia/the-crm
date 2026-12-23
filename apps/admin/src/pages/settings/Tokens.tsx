@@ -14,6 +14,7 @@ type TokenScope = Token["scopes"][number];
 const SCOPES: Array<{ value: TokenScope; label: string; help: string }> = [
 	{ value: "read", label: "Read", help: "Read entries" },
 	{ value: "write", label: "Write", help: "Read, create, edit and trash entries" },
+	{ value: "schema", label: "Structure", help: "All of that, and change collections, fields and general settings" },
 	{ value: "admin", label: "Admin", help: "Everything your account can do" },
 ];
 

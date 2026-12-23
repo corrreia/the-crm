@@ -209,7 +209,7 @@ export interface Token {
 	id: string;
 	name: string;
 	prefix: string;
-	scopes: Array<"read" | "write" | "admin">;
+	scopes: Array<"read" | "write" | "schema" | "admin">;
 	/** An AI assistant somebody connected, rather than a token they made. */
 	connection: boolean;
 	userId: string;

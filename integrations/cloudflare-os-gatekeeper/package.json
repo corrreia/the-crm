@@ -1,0 +1,27 @@
+{
+  "name": "@gadgets/the-crm-gatekeeper",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/the-crm.ts",
+  "scripts": {
+    "dev": "echo \"run pnpm dev-server in the root directory instead\" >&2 && exit 1",
+    "clean": "rm -rf dist src/generated",
+    "test:run": "vp run -F @gadgets/the-crm-gatekeeper build:configurator && vitest run && vitest run -c vitest.worker.config.ts"
+  },
+  "dependencies": {
+    "@gadgets/configurator-ui": "link:../../cloudflare-os/packages/configurator-ui",
+    "@gadgets/gatekeeper-kit": "link:../../cloudflare-os/packages/gatekeeper-kit",
+    "@gadgets/observability": "link:../../cloudflare-os/packages/observability",
+    "@gadgets/workshop-shared": "link:../../cloudflare-os/packages/workshop-shared",
+    "capnweb": "catalog:",
+    "capnweb-validate": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "catalog:",
+    "@cloudflare/workers-types": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
+  }
+}

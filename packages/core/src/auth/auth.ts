@@ -14,7 +14,8 @@ export function roleLevel(value: unknown): number | null {
 	return entry ? Number(entry[0]) : null;
 }
 
-export const TOKEN_SCOPES = ["read", "write", "admin"] as const;
+/** From narrowest to widest: each allows what the ones before it do. */
+export const TOKEN_SCOPES = ["read", "write", "schema", "admin"] as const;
 
 export type Permission =
 	| "entries:read"
@@ -22,6 +23,7 @@ export type Permission =
 	| "entries:delete"
 	| "schema:manage"
 	| "settings:manage"
+	| "email:manage"
 	| "users:manage"
 	| "plugins:manage";
 
@@ -31,6 +33,7 @@ const PERMISSION_ROLE: Record<Permission, number> = {
 	"entries:delete": ROLE.MANAGER,
 	"schema:manage": ROLE.ADMIN,
 	"settings:manage": ROLE.ADMIN,
+	"email:manage": ROLE.ADMIN,
 	"users:manage": ROLE.ADMIN,
 	"plugins:manage": ROLE.ADMIN,
 };
@@ -39,11 +42,13 @@ export const PERMISSIONS = Object.keys(PERMISSION_ROLE) as Permission[];
 
 /** The token scopes that allow each permission, on top of the user's role. */
 const PERMISSION_SCOPE: Record<Permission, string[]> = {
-	"entries:read": ["read", "write"],
-	"entries:write": ["write"],
-	"entries:delete": ["write"],
-	"schema:manage": [],
-	"settings:manage": [],
+	"entries:read": ["read", "write", "schema"],
+	"entries:write": ["write", "schema"],
+	"entries:delete": ["write", "schema"],
+	"schema:manage": ["schema"],
+	"settings:manage": ["schema"],
+	// Not `schema`: who email is from, like people and plugins, takes the whole account.
+	"email:manage": [],
 	"users:manage": [],
 	"plugins:manage": [],
 };

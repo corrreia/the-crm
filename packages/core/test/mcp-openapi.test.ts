@@ -271,6 +271,25 @@ describe("/api/connect", () => {
 		expect((await t.api("POST", "/connect/tokens", { name: "x", scopes: ["admin"] })).status).toBe(404);
 	});
 
+	it("lets the schema scope change the structure and settings, and nothing beyond", async () => {
+		const t = await createWorkspace();
+		const [write, schema] = [await scoped(t, ["write"]), await scoped(t, ["schema"])];
+		const visits = { slug: "visits", label: "Visits", labelSingular: "Visit" };
+		const status = async (token: string, method: string, path: string, body?: object) => (await t.api(method, path, body, token)).status;
+		expect(await status(write, "POST", "/connect/schema/collections", visits)).toBe(403);
+		expect(await status(write, "PATCH", "/connect/settings", { currency: "USD" })).toBe(403);
+		expect(await status(schema, "POST", "/connect/schema/collections", visits)).toBe(201);
+		expect(await status(schema, "POST", "/connect/schema/collections/visits/fields", { slug: "place", label: "Place", type: "text" })).toBe(201);
+		expect(await status(schema, "PATCH", "/connect/schema/collections/visits/fields/place", { label: "Where" })).toBe(200);
+		expect(await status(schema, "PATCH", "/connect/settings", { currency: "USD" })).toBe(200);
+		expect(await status(schema, "POST", "/connect/entries/customers", { data: { name: "Ana" } })).toBe(201);
+		for (const path of ["/email", "/users", "/tokens", "/plugins"]) expect(`${path} ${await status(schema, "GET", path)}`).toBe(`${path} 403`);
+
+		const member = t.rt.auth.create({ email: "m@acme.test", role: "member" });
+		const { token } = await t.rt.auth.createToken(member.id, { name: "m", scopes: ["schema"] });
+		expect(await status(token, "DELETE", "/connect/schema/collections/visits")).toBe(403);
+	});
+
 	it("never takes a session", async () => {
 		const t = await createWorkspace();
 		const headers = { ...t.session(), "x-crm-request": "1" };

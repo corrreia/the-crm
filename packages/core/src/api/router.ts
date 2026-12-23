@@ -727,7 +727,7 @@ async function emailRoutes(ctx: Ctx): Promise<Response> {
 		return ok({ ok: true }, 201);
 	}
 
-	const { user } = need(ctx, "settings:manage");
+	const { user } = need(ctx, "email:manage");
 	if (!b && method === "GET") return ok(mailer.overview());
 	if (!b && method === "PATCH") {
 		mailer.update(await readJson(request));

@@ -117,7 +117,7 @@ describe("OAuth for assistants", () => {
 		const member = t.session("m@acme.test");
 		const seen = (await (await t.raw("GET", `/api/oauth/authorize?${new URLSearchParams(params)}`, { headers: member })).json()) as any;
 		expect(seen.data.scopes).toEqual(["read", "write"]);
-		expect((await answer(t, member, params, "admin")).status).toBe(400);
+		for (const scope of ["schema", "admin"]) expect((await answer(t, member, params, scope)).status).toBe(400);
 	});
 
 	it("trades a code once, and only for the app that asked", async () => {

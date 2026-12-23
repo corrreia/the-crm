@@ -1,0 +1,35 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "gatekeeper-the-crm",
+  "main": ".wrangler/validate/src/the-crm.ts",
+  "minify": true,
+  "upload_source_maps": true,
+  "build": {
+    "command": "pnpm exec capnweb-validate build --out .wrangler/validate",
+    "watch_dir": "src"
+  },
+  "compatibility_date": "2026-09-04",
+
+  // Every outbound request goes to a CRM address a user typed. `isPrivateHost` refuses the private
+  // names and literals a user can type; this flag refuses a public name that resolves privately.
+  "compatibility_flags": [
+    "allow_irrevocable_stub_storage",
+    "nodejs_als",
+    "global_fetch_strictly_public"
+  ],
+  "rules": [
+    { "type": "Text", "globs": ["**/*.txt", "**/*.svg"], "fallthrough": false }
+  ],
+  "migrations": [
+    {
+      "tag": "v0",
+      "new_sqlite_classes": ["UserAccount", "CrmGatekeeperImpl"]
+    }
+  ],
+
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": { "invocation_logs": false }
+  }
+}

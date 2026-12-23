@@ -579,19 +579,19 @@ export function openApiDocument(rt: WorkspaceRuntime, origin: string): Json {
 	// ── Email ──
 	const email = "Email";
 	const sender = { "name?": str, "replyTo?": orNull(str) };
-	add("get", "/email", { id: "email_get", tag: email, summary: "How email is sent", needs: "settings:manage", data: ref("EmailSettings") });
+	add("get", "/email", { id: "email_get", tag: email, summary: "How email is sent", needs: "email:manage", data: ref("EmailSettings") });
 	add("patch", "/email", {
 		id: "email_update",
 		tag: email,
 		summary: "Choose what sends email, and who plugins may send as",
-		needs: "settings:manage",
+		needs: "email:manage",
 		body: object({ "provider?": orNull(str), "plugins?": { type: "object", additionalProperties: strings, description: "Plugin id to sender ids; the first is its default" } }),
 		data: ref("EmailSettings"),
 	});
-	add("post", "/email/senders", { id: "sender_create", tag: email, summary: "Add an address to send from", needs: "settings:manage", body: object({ email: str, ...sender }), data: ref("Sender"), status: 201 });
-	add("patch", "/email/senders/{id}", { id: "sender_update", tag: email, summary: "Change a sender", needs: "settings:manage", body: object({ ...sender, "isDefault?": { type: "boolean", const: true } }), data: ref("Sender") });
-	add("delete", "/email/senders/{id}", { id: "sender_delete", tag: email, summary: "Remove a sender", needs: "settings:manage", data: deleted });
-	add("post", "/email/test", { id: "email_test", tag: email, summary: "Send yourself a test", needs: "settings:manage", body: object({ "sender?": str }), data: object({ to: str }) });
+	add("post", "/email/senders", { id: "sender_create", tag: email, summary: "Add an address to send from", needs: "email:manage", body: object({ email: str, ...sender }), data: ref("Sender"), status: 201 });
+	add("patch", "/email/senders/{id}", { id: "sender_update", tag: email, summary: "Change a sender", needs: "email:manage", body: object({ ...sender, "isDefault?": { type: "boolean", const: true } }), data: ref("Sender") });
+	add("delete", "/email/senders/{id}", { id: "sender_delete", tag: email, summary: "Remove a sender", needs: "email:manage", data: deleted });
+	add("post", "/email/test", { id: "email_test", tag: email, summary: "Send yourself a test", needs: "email:manage", body: object({ "sender?": str }), data: object({ to: str }) });
 	add("post", "/email/messages", {
 		id: "email_send",
 		tag: email,

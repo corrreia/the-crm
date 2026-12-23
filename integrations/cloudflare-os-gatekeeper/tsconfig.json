@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ESNext"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react",
+    "jsxFactory": "h",
+    "types": ["./worker-configuration.d.ts"],
+    "paths": {
+      "@gadgets/configurator-ui": ["../../cloudflare-os/packages/configurator-ui/src/index.ts"],
+      "@gadgets/gatekeeper-kit/*": ["../../cloudflare-os/packages/gatekeeper-kit/src/*"],
+      "@gadgets/workshop-shared/*": ["../../cloudflare-os/packages/workshop-shared/src/*"]
+    }
+  },
+  "include": ["src", "__tests__/**/*.ts"],
+  "exclude": ["dist", "node_modules", ".wrangler"]
+}

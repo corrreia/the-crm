@@ -20,7 +20,8 @@ const params = Object.fromEntries(new URLSearchParams(window.location.search));
 const ACCESS: Record<Scope, { label: string; help: string }> = {
 	read: { label: "Read", help: "Look things up, change nothing" },
 	write: { label: "Read and write", help: "Also create, edit and remove entries" },
-	admin: { label: "Everything you can do", help: "Also change fields, settings and plugins" },
+	schema: { label: "Read, write and change the structure", help: "Also change and delete collections and fields, and change general settings" },
+	admin: { label: "Everything you can do", help: "Also manage plugins and see who has access" },
 };
 
 /**
@@ -51,7 +52,7 @@ function useSettled(): boolean {
 }
 
 function Consent({ request }: { request: Request }) {
-	// Never start on admin: that is for the person to pick.
+	// Never start on more than writing: that is for the person to pick.
 	const [scope, setScope] = useState<Scope>(request.scopes.includes("write") ? "write" : "read");
 	const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
 	const [error, setError] = useState<string | null>(null);

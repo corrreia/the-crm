@@ -121,7 +121,7 @@ Email leaves through [Cloudflare Email Sending](https://developers.cloudflare.co
 
 ## The API
 
-JSON over HTTP, with Bearer tokens. [docs/api.md](docs/api.md) has every endpoint, and `/api/openapi.json` describes the workspace's own collections and fields to tools. AI assistants connect to `/api/mcp`, where they write code against the CRM (Code Mode): they register themselves and a person approves them in the app.
+JSON over HTTP, with Bearer tokens. [docs/api.md](docs/api.md) has every endpoint, and `/api/openapi.json` describes the workspace's own collections and fields to tools. The [Cloudflare OS Gatekeeper](integrations/cloudflare-os-gatekeeper) is an app that uses it, with a person approving each change. AI assistants connect to `/api/mcp`, where they write code against the CRM (Code Mode): they register themselves and a person approves them in the app.
 
 ```sh
 T=crm_…; A=http://localhost:8787/api

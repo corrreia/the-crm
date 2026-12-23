@@ -21,7 +21,7 @@ A deployment is one business, at its own address, such as `https://crm.example.c
 | `manager` | 40 | + delete entries permanently |
 | `admin` | 50 | + schema, settings, users, tokens, plugins |
 
-A token acts as its user, limited by its scopes: `read` (read entries), `write` (read and write entries), `admin` (everything the user can do).
+A token acts as its user, limited by its scopes: `read` (read entries), `write` (read and write entries), `schema` (also collections, fields and the general settings, for admins), `admin` (everything the user can do). Each includes the ones before it. Email, people, tokens and plugins need `admin`.
 
 ## Schema
 
@@ -224,7 +224,7 @@ Browser sessions only: a token is refused with 403.
 | DELETE | `/api/tokens/:id` | | `{ deleted: true }` |
 
 ```ts
-interface Token { id: string; name: string; prefix: string; scopes: ("read" | "write" | "admin")[]; connection: boolean; userId: string; createdAt: string; expiresAt: string | null; lastUsedAt: string | null }
+interface Token { id: string; name: string; prefix: string; scopes: ("read" | "write" | "schema" | "admin")[]; connection: boolean; userId: string; createdAt: string; expiresAt: string | null; lastUsedAt: string | null }
 ```
 
 ## Email
@@ -274,7 +274,8 @@ Each function runs through the API's own router as the token's user, so permissi
 | --- | --- |
 | `read` | `schema_get`, `search`, `entries_list`, `entries_get`, `entries_alerts`, `customer_timeline`, `dashboard`, `settings_get` |
 | `write` | + `entries_create`, `entries_update`, `entries_trash`, `entries_restore`, and `entries_delete` for managers |
-| `admin` | + `collection_*`, `field_*`, `settings_update`, `users_list`, `plugins_list`, `plugin_*` |
+| `schema` | + `collection_*`, `field_*`, `settings_update` |
+| `admin` | + `users_list`, `plugins_list`, `plugin_*` |
 
 Tokens and invites have no functions on purpose: an assistant cannot hand out access. The tool is marked read-only for a `read` connection. For any other it is marked destructive, because the code might delete, so clients ask a person before each run; they see the code, not each change. For a decision on every change, use [`/api/connect`](#apps-with-oauth). A deployment without the `LOADER` binding has nowhere to run code, and lists these functions as separate tools. Changes carry `via: "mcp"` in their hooks' `origin`, and the audit log shows them as made by the person's assistant.
 
@@ -282,7 +283,7 @@ Tokens and invites have no functions on purpose: an assistant cannot hand out ac
 
 1. A 401 from `/api/mcp` names `/.well-known/oauth-protected-resource/api/mcp` (RFC 9728), which names the CRM itself as the authorization server: `/.well-known/oauth-authorization-server` (RFC 8414).
 2. `POST /api/oauth/register`: dynamic client registration (RFC 7591), open to anyone, 10 a minute per address (per /64 for IPv6). Clients are public (`token_endpoint_auth_method: "none"`). Redirect addresses are `https`, `http` on the person's own computer (any port), or the links of Cursor, VS Code and Windsurf. Clients nobody approves are forgotten after a day.
-3. `/oauth/authorize`: the app's page. The signed-in person picks `read`, `write` or, for admins, `admin`, up to what the assistant asked for. PKCE with S256 is required.
+3. `/oauth/authorize`: the app's page. The signed-in person picks `read`, `write` or, for admins, `schema` or `admin`, up to what the assistant asked for. PKCE with S256 is required.
 4. `POST /api/oauth/token`: `authorization_code` and `refresh_token`. Access tokens last an hour, and a connection 90 days from its last refresh. Every refresh replaces both tokens; using an old refresh token again ends the connection.
 5. `POST /api/oauth/revoke` (RFC 7009).
 
@@ -303,7 +304,7 @@ The route must declare its `permission`, which the tool then needs. The host che
 
 ### Apps with OAuth
 
-An app that works for a person, such as the Cloudflare OS gatekeeper, connects the same way as an assistant and then uses the API under `/api/connect`: `/api/connect/entries/customers` is `/api/entries/customers`. It answers only to `Authorization: Bearer`, never to a session, and reaches only `entries`, `search`, `dashboard`, `schema`, `settings` and `tools`. API tokens work there too. Behind Cloudflare Access it is the one path to make public for such apps; the rest of the API stays closed. Its changes carry `via: "connect"` in their hooks' `origin`.
+An app that works for a person, such as the Cloudflare OS gatekeeper, connects the same way as an assistant and then uses the API under `/api/connect`: `/api/connect/entries/customers` is `/api/entries/customers`. It answers only to `Authorization: Bearer`, never to a session, and reaches only `entries`, `search`, `dashboard`, `schema`, `settings` and `tools`. An app that changes collections, fields or settings asks for the `schema` scope, not `admin`. API tokens work there too. Behind Cloudflare Access it is the one path to make public for such apps; the rest of the API stays closed. Its changes carry `via: "connect"` in their hooks' `origin`.
 
 Plugins' tools, for apps that do not speak MCP:
 

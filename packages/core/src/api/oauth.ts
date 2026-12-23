@@ -99,7 +99,7 @@ export async function oauthPublic(rt: WorkspaceRuntime, request: Request, url: U
 export async function oauthConsent(rt: WorkspaceRuntime, method: string, url: URL, principal: Principal, body: () => Promise<Record<string, unknown>>): Promise<unknown> {
 	// Only a person at the app may let an assistant in; a token must not make more tokens.
 	if (principal.scopes !== null) throw new CrmError("FORBIDDEN", "Sign in to the app to approve this", 403);
-	const allowed = (scope: string) => scopesUpTo(scope).filter((s) => s !== "admin" || can(principal, "schema:manage"));
+	const allowed = (scope: string) => scopesUpTo(scope).filter((s) => (s !== "admin" && s !== "schema") || can(principal, "schema:manage"));
 	if (method === "GET") {
 		const request = rt.oauth.checkRequest(Object.fromEntries(url.searchParams), mcpUrl(url));
 		const target = new URL(request.redirectUri);

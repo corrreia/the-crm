@@ -4,9 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../lib/api";
 import { href, listFields, useApp } from "../lib/app";
-import { formatDateTime, formatDay, formatMonth } from "../lib/format";
+import { formatCount, formatDateTime, formatDay, formatMonth, todayIn } from "../lib/format";
 import { iconFor } from "../lib/icons";
-import type { Collection, Entry, EntryAlert, Field, Settings, TimelineItem } from "../lib/types";
+import type { Collection, Entry, EntryAlert, Field, Settings, TimelineData, TimelineItem } from "../lib/types";
 import { AppLink } from "./AppLink";
 import { ErrorState } from "./Page";
 import { ValueView } from "./ValueView";
@@ -91,12 +91,15 @@ function monthOf(at: string, settings: Settings): string {
 	return Number.isNaN(d.getTime()) ? at.slice(0, 7) : formatMonth(d, at.length === 10 ? { ...settings, timezone: "UTC" } : settings);
 }
 
-function TimelineRow({ item, collection }: { item: TimelineItem; collection: Collection | undefined }) {
+type Row = Omit<TimelineItem, "at" | "field"> & { at: string | null; field: string | null };
+
+/** One entry on the timeline of the entry `pageId`, which its own row need not name. */
+function TimelineRow({ item, collection, pageId }: { item: Row; collection: Collection | undefined; pageId: string }) {
 	const app = useApp();
 	const Icon = iconFor(collection?.icon);
-	const fields = collection ? listFields(collection).filter((f) => f.slug !== collection.titleField && f.slug !== item.field && f.type !== "longText").slice(0, 3) : [];
+	const fields = collection ? listFields(collection).filter((f) => f.slug !== collection.titleField && f.slug !== item.field && f.type !== "longText" && !(f.type === "reference" && item.entry.data[f.slug] === pageId)).slice(0, 4) : [];
 	const dateField = collection?.fields.find((f) => f.slug === item.field);
-	const when = dateField?.type === "date" ? formatDay(item.at, app.settings) : formatDateTime(item.at, app.settings);
+	const when = !item.at ? "No date" : dateField?.type === "date" ? formatDay(item.at, app.settings) : formatDateTime(item.at, app.settings);
 	return (
 		<li className="relative flex gap-4 pb-5 last:pb-0">
 			<span className="relative z-10 inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-kumo-base text-kumo-strong ring-1 ring-kumo-line">
@@ -107,7 +110,7 @@ function TimelineRow({ item, collection }: { item: TimelineItem; collection: Col
 					<AppLink href={href.entry(item.entry.collection, item.entry.id)} className="min-w-0 truncate text-sm font-medium text-kumo-default hover:underline">
 						{item.entry.title}
 					</AppLink>
-					<time className="shrink-0 text-xs text-kumo-subtle" dateTime={item.at} title={dateField?.label}>
+					<time className="shrink-0 text-xs text-kumo-subtle" dateTime={item.at ?? undefined} title={dateField?.label}>
 						{when}
 					</time>
 				</div>
@@ -126,13 +129,13 @@ function TimelineRow({ item, collection }: { item: TimelineItem; collection: Col
 	);
 }
 
-/** Everything a customer has, newest first, grouped by month. */
-export function Timeline({ customerCollection, customerId }: { customerCollection: string; customerId: string }) {
+/** What leads to an entry: what has no date yet, what is to come, then the past by month, newest first. */
+export function Timeline({ collection, id }: { collection: string; id: string }) {
 	const app = useApp();
 	const [limit, setLimit] = useState(25);
 	const timeline = useQuery({
-		queryKey: ["timeline", customerId, limit],
-		queryFn: () => api<{ items: TimelineItem[]; more: boolean }>(`/api/entries/${customerCollection}/${encodeURIComponent(customerId)}/timeline`, { query: { limit } }),
+		queryKey: ["timeline", collection, id, limit],
+		queryFn: () => api<TimelineData>(`/api/entries/${collection}/${encodeURIComponent(id)}/timeline`, { query: { limit } }),
 		placeholderData: (prev) => prev,
 	});
 	if (timeline.error) return <ErrorState error={timeline.error} onRetry={() => timeline.refetch()} />;
@@ -145,12 +148,14 @@ export function Timeline({ customerCollection, customerId }: { customerCollectio
 			</div>
 		);
 	}
-	const { items, more } = timeline.data;
-	if (!items.length) return <p className="text-sm text-kumo-subtle">Nothing has happened yet.</p>;
+	const { items, more, undated } = timeline.data;
+	if (!items.length && !undated.total) return <p className="text-sm text-kumo-subtle">Nothing has happened yet.</p>;
 	const byCollection = new Map(app.collections.map((c) => [c.slug, c]));
-	const months: Array<{ month: string; items: TimelineItem[] }> = [];
+	const today = todayIn(app.settings);
+	const months: Array<{ month: string; items: Row[] }> = [];
+	if (undated.total) months.push({ month: `No date · ${formatCount(undated.total)}`, items: undated.items.map((entry) => ({ at: null, field: null, entry })) });
 	for (const item of items) {
-		const month = monthOf(item.at, app.settings);
+		const month = item.at.slice(0, 10) > today ? "Upcoming" : monthOf(item.at, app.settings);
 		const last = months[months.length - 1];
 		if (last?.month === month) last.items.push(item);
 		else months.push({ month, items: [item] });
@@ -162,7 +167,7 @@ export function Timeline({ customerCollection, customerId }: { customerCollectio
 					<h3 className="mb-3 text-xs font-medium uppercase tracking-wide text-kumo-subtle">{month}</h3>
 					<ol className="relative before:absolute before:bottom-2 before:left-4 before:top-2 before:w-px before:bg-kumo-line">
 						{items.map((item) => (
-							<TimelineRow key={`${item.entry.collection}/${item.entry.id}`} item={item} collection={byCollection.get(item.entry.collection)} />
+							<TimelineRow key={`${item.entry.collection}/${item.entry.id}`} item={item} collection={byCollection.get(item.entry.collection)} pageId={id} />
 						))}
 					</ol>
 				</section>
@@ -174,7 +179,7 @@ export function Timeline({ customerCollection, customerId }: { customerCollectio
 					</Button>
 				</div>
 			)}
-			{more && limit >= 100 && <p className="text-xs text-kumo-subtle">Showing the latest 100. Each tab lists everything.</p>}
+			{more && limit >= 100 && <p className="text-xs text-kumo-subtle">Showing the latest 100.</p>}
 		</div>
 	);
 }

@@ -6,7 +6,8 @@ import { MAX_HOOK_DEPTH } from "../events/outbox.js";
 import type { InvocationScope } from "../plugins/context.js";
 import { isCancel } from "../plugins/manager.js";
 import type { HookName, HookSignatures } from "../plugins/types.js";
-import { CUSTOMERS, livesInCustomer, type CollectionDef } from "../schema/types.js";
+import { chosenTimeline, defaultTimeline, timelineRoute } from "../schema/timeline.js";
+import { BELONGS_TO, CUSTOMERS, livesInCustomer, type CollectionDef } from "../schema/types.js";
 import { isRecord, nowIso, ulid } from "../util.js";
 import type { WorkspaceRuntime } from "./runtime.js";
 
@@ -29,6 +30,12 @@ export interface Located {
 	id: string;
 	/** Null for global collections, whose entries live in the directory. */
 	customerId: string | null;
+}
+
+export interface Timeline {
+	items: Array<{ at: string; field: string; entry: Entry }>;
+	more: boolean;
+	undated: { items: Entry[]; total: number };
 }
 
 export type EntryWithRelated = Entry & { related?: Related };
@@ -186,6 +193,41 @@ export class EntryService {
 		const table = this.table(def);
 		const page = table.list(query);
 		return { items: page.rows.map((r) => table.toEntry(r)), total: page.total, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
+	}
+
+	/**
+	 * What leads to an entry, by the dates its collection's timeline goes by,
+	 * latest first. A chosen timeline also says what has no date yet. No
+	 * cursor: dates of different collections do not page together, and what
+	 * leads to one entry is little, so "more" asks again with a larger limit.
+	 */
+	timeline(collection: string, id: string, limit: number): Timeline {
+		const { def } = this.locate(collection, id);
+		const get = (slug: string) => this.rt.schema.get(slug);
+		const chosen = chosenTimeline(get, def);
+		if (!chosen && def.scope !== "customer") throw new CrmError("NOT_FOUND", `${def.label} have no timeline; choose one in the collection's layout`, 404);
+		const items: Timeline["items"] = [];
+		const undated: Timeline["undated"] = { items: [], total: 0 };
+		let total = 0;
+		for (const source of chosen ?? defaultTimeline(this.rt.schema.list())) {
+			const route = timelineRoute(get, def.slug, source)!;
+			const table = this.table(route[0]!);
+			const steps = source.path.map((step, i) => ({ table: this.table(route[i]!), column: step === BELONGS_TO ? "customer_id" : step }));
+			const dates = source.fallback ? [source.date, source.fallback] : [source.date];
+			const dated = table.leadingTo(id, steps, dates, { limit });
+			total += dated.total;
+			for (const row of dated.rows) {
+				const entry = table.toEntry(row);
+				const field = dates.find((d) => entry.data[d])!;
+				items.push({ at: String(entry.data[field]), field, entry });
+			}
+			if (!chosen) continue;
+			const rest = table.leadingTo(id, steps, dates, { limit, undated: true });
+			undated.total += rest.total;
+			undated.items.push(...rest.rows.map((row) => table.toEntry(row)));
+		}
+		items.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+		return { items: items.slice(0, limit), more: total > limit, undated: { items: undated.items.slice(0, limit), total: undated.total } };
 	}
 
 	search(text: string, opts: { collections?: string[]; limit?: number } = {}): Array<EntryRef & { snippet: string }> {

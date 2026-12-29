@@ -16,13 +16,16 @@ import {
 	type FieldDef,
 	type FieldType,
 	type SchemaSnapshot,
+	type TimelineSource,
 } from "./types.js";
+import { isDateField, timelineRoute } from "./timeline.js";
 
 export type CollectionInput = Record<string, unknown>;
 export type FieldInput = Record<string, unknown>;
 
 const SCOPES: CollectionScope[] = ["customer", "child", "global"];
 const MAX_OPTIONS = 500;
+const MAX_TIMELINE_SOURCES = 30;
 const PANEL_KEY = /^[a-z0-9][a-z0-9_-]{0,63}\/[a-z0-9][a-z0-9_-]{0,63}$/;
 
 function bad(message: string, path?: string): CrmError {
@@ -263,9 +266,30 @@ export class SchemaRegistry {
 			}
 			layout.timelineField = tf;
 		}
+		// Left out it stays, so an app that knows nothing of it can't wipe it; null goes back to the default.
+		if (input.timeline === undefined) {
+			if (def.layout.timeline) layout.timeline = def.layout.timeline;
+		} else if (input.timeline !== null) layout.timeline = this.timelineSources(def, input.timeline);
 		this.db.run(`UPDATE _crm_collections SET layout = ?, updated_at = ? WHERE id = ?`, [JSON.stringify(layout), nowIso(this.now), def.id]);
 		this.invalidate();
 		return this.require(slug);
+	}
+
+	private timelineSources(def: CollectionDef, input: unknown): TimelineSource[] {
+		const path = "layout.timeline";
+		if (!Array.isArray(input) || input.length > MAX_TIMELINE_SOURCES) throw bad(`At most ${MAX_TIMELINE_SOURCES} collections on a timeline`, path);
+		const seen = new Set<string>();
+		return input.map((raw) => {
+			const from = isRecord(raw) && typeof raw.collection === "string" ? this.get(raw.collection) : null;
+			if (!isRecord(raw) || !from) throw bad("Each needs a collection that exists", path);
+			if (seen.has(from.slug)) throw bad(`${from.label} is on the timeline twice`, path);
+			seen.add(from.slug);
+			const steps = Array.isArray(raw.path) ? raw.path.map(String) : [];
+			if (!timelineRoute((s) => this.get(s), def.slug, { collection: from.slug, path: steps })) throw bad(`That path does not lead from ${from.label} to ${def.label}`, path);
+			const { date, fallback = null } = raw;
+			if (!isDateField(from, date) || (fallback !== null && !isDateField(from, fallback))) throw bad(`${from.label} needs a date or date and time field`, path);
+			return { collection: from.slug, path: steps, date, fallback: fallback === date ? null : fallback };
+		});
 	}
 
 	deleteCollection(slug: string): void {

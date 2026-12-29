@@ -134,7 +134,7 @@ function coreTools(rt: WorkspaceRuntime): Tool[] {
 		},
 		{
 			name: "customer_timeline",
-			description: "Everything a customer has, of every collection, newest first.",
+			description: "What a customer has and what leads to them, newest first, as set in the CRM.",
 			needs: "entries:read",
 			kind: "read",
 			input: input({ customerId: str(), limit: { type: "integer", minimum: 1, maximum: 100 } }, ["customerId"]),

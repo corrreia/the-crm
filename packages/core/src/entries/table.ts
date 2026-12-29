@@ -183,11 +183,11 @@ export class EntryTable {
 		this.index();
 	}
 
-	/** The directory's tables answer lists over every customer; index what they sort and filter on. */
+	/** The directory's tables answer lists over every customer; index what they sort and filter on, and the references timelines follow. */
 	private index(): void {
 		if (this.mode === "customer") return;
 		const t = q(this.name);
-		const wanted = new Set(["customer_id", "updated_at", "created_at", ...this.columns.filter((f) => f.indexed || f.unique).map((f) => f.slug)]);
+		const wanted = new Set(["customer_id", "updated_at", "created_at", ...this.columns.filter((f) => f.indexed || f.unique || f.type === "reference").map((f) => f.slug)]);
 		if (this.def.titleField && this.byColumn.has(this.def.titleField)) wanted.add(this.def.titleField);
 		for (const ix of this.db.all(`PRAGMA index_list(${t})`)) {
 			const name = String(ix.name);
@@ -385,6 +385,25 @@ export class EntryTable {
 		);
 		const next = offset + rows.length;
 		return { rows, total, ...(next < total ? { nextCursor: encodeCursor({ o: next }) } : {}) };
+	}
+
+	/**
+	 * The entries that lead to one entry, latest first, and how many there
+	 * are; `undated` gives those with none of the dates instead. `steps` are
+	 * the columns to follow, each but the first in the table of the entry in between.
+	 */
+	leadingTo(id: string, steps: Array<{ table: EntryTable; column: string }>, dates: string[], opts: { limit: number; undated?: boolean }): { rows: Row[]; total: number } {
+		if (steps.some((s) => !s.table.exists())) return { rows: [], total: 0 };
+		const match = steps.reduceRight((inner, s, i) => {
+			const own = `${q(s.column)} ${inner}`;
+			return i === 0 ? own : `IN (SELECT id FROM ${q(s.table.name)} WHERE deleted_at IS NULL AND ${own})`;
+		}, "= ?");
+		const at = dates.length > 1 ? `COALESCE(${dates.map((d) => `NULLIF(${q(d)}, '')`).join(", ")})` : `NULLIF(${q(dates[0]!)}, '')`;
+		const from = `FROM ${q(this.name)} WHERE deleted_at IS NULL AND ${match} AND ${at} IS ${opts.undated ? "NULL" : "NOT NULL"}`;
+		return {
+			rows: this.db.all(`SELECT * ${from} ORDER BY ${opts.undated ? "updated_at" : at} DESC, id DESC LIMIT ?`, [id, opts.limit]),
+			total: Number(one(this.db, `SELECT COUNT(*) AS n ${from}`, [id])?.n ?? 0),
+		};
 	}
 
 	count(): number {

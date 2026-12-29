@@ -47,6 +47,12 @@ export function formatDate(iso: string | null | undefined, settings?: Settings):
 	return applyDateFormat(p.y, p.m, p.d, settings?.dateFormat);
 }
 
+/** Today's date (YYYY-MM-DD) where the workspace is. */
+export function todayIn(settings?: Settings): string {
+	const p = partsIn(new Date(), settings?.timezone);
+	return `${p.y}-${p.m}-${p.d}`;
+}
+
 const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 
 export function relativeTime(iso: string | null | undefined): string {

@@ -53,6 +53,14 @@ interface CollectionLayout {
 	highlights: string[];         // up to 6 fields shown large at the top of an entry's page
 	panels: Array<{ key: string; place: string }>; // plugin panels ("pluginId/panelId") in order: "hidden", or on the customer page "overview" or a tab (a group)
 	timelineField: string | null; // date that places entries on their customer's timeline; when unset, the first indexed date field; null: not on it
+	timeline?: TimelineSource[];  // what the timeline on an entry's page is made of. Absent: customers show everything they own, by each collection's timelineField, and other collections have no timeline
+}
+
+interface TimelineSource {        // up to 30, one per collection
+	collection: string;           // whose entries show
+	path: string[];               // 1 or 2 steps from the entry to the page: reference fields, or "customerId" for the customer an entry belongs to
+	date: string;                 // the date field that places an entry
+	fallback: string | null;      // the date field to use while that one is empty
 }
 
 interface Field {
@@ -80,7 +88,7 @@ interface Field {
 | GET | `/api/schema` | | `{ collections: Collection[] }` |
 | GET | `/api/schema/collections/:slug` | | `Collection & { input }`, where `input` is a JSON Schema of what its entries take |
 | POST | `/api/schema/collections` | `{ slug, label, labelSingular, scope?, description?, icon?, group? }` | `Collection` (scope defaults to `child`; no double underscores in `slug`) |
-| PATCH | `/api/schema/collections/:slug` | any of `label, labelSingular, description, icon, group, titleField, listColumns, layout` | `Collection`. `layout` replaces the whole layout and leaves the schema version, and so every customer's database, alone |
+| PATCH | `/api/schema/collections/:slug` | any of `label, labelSingular, description, icon, group, titleField, listColumns, layout` | `Collection`. `layout` replaces the whole layout, except that a `timeline` left out stays (`null` goes back to the default), and leaves the schema version, and so every customer's database, alone |
 | DELETE | `/api/schema/collections/:slug` | `?force=1` to delete a collection that has entries | `{ deleted: true }`; 409 `PLUGIN_OWNED` while a plugin that brought it, or added fields to it, is installed |
 | POST | `/api/schema/collections/order` | `{ slugs: string[] }` | `{ collections }` |
 | POST | `/api/schema/collections/:slug/fields` | `Field` without `system`/`sortOrder` | `Field`; 400 `TOO_MANY_FIELDS` past 93 in a collection |
@@ -125,7 +133,7 @@ interface EntryRef { id: string; collection: string; customerId: string | null; 
 | POST | `/api/entries/:collection/:id/restore` | | `Entry` |
 | GET | `/api/entries/:collection/:id/files/:file` | `inline=1` to show it in the browser | the bytes of a file one of its `file` fields holds; see [Files](#files) |
 | GET | `/api/entries/:collection/:id/alerts` | | `{ alerts: Array<{ pluginId, title, description: string \| null, tone: "danger" \| "warning" \| "info" \| "success" }> }`, most urgent first: what plugins say an agent should know first |
-| GET | `/api/entries/:collection/:id/timeline` | `limit` (1–100, default 30) | customers only: `{ items: Array<{ at, field, entry: Entry }>, more: boolean }`, everything the customer has, newest first by each collection's `layout.timelineField`. No cursor: ask again with a larger `limit` |
+| GET | `/api/entries/:collection/:id/timeline` | `limit` (1–100, default 30) | customers, and collections with a `layout.timeline`; 404 for others: `{ items: Array<{ at, field, entry: Entry }>, more: boolean, undated: { items: Entry[], total: number } }`, what leads to the entry, newest first. `field` is the date that placed it. `undated` is what has none of its dates yet, always empty on the default timeline. No cursor: ask again with a larger `limit` |
 
 `filter` is a JSON object of conditions on indexed fields, ANDed: `{"state":"issued"}`, `{"state":{"in":["issued","overdue"]}}`, `{"total":{"gte":100}}`, `{"end_date":{"lte":"2027-01-31"}}`, `{"phone":null}`.
 

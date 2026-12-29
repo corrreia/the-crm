@@ -215,7 +215,7 @@ function sharedSchemas(): Record<string, Json> {
 			plugin: orNull(str),
 			sortOrder: { type: "number" },
 		}),
-		Layout: object({ highlights: strings, panels: list(object({ key: str, place: str })), "timelineField?": orNull(str) }),
+		Layout: object({ highlights: strings, panels: list(object({ key: str, place: str })), "timelineField?": orNull(str), "timeline?": orNull(list(object({ collection: str, path: strings, date: str, "fallback?": orNull(str) }))) }),
 		Collection: object({
 			slug: str,
 			label: str,
@@ -408,14 +408,14 @@ export function openApiDocument(rt: WorkspaceRuntime, origin: string): Json {
 				download: true,
 			});
 		}
-		if (def.scope === "customer") {
+		if (def.scope === "customer" || def.layout.timeline) {
 			add("get", `${one}/timeline`, {
 				id: `${slug}_timeline`,
 				tag,
-				summary: "Everything the customer has, newest first",
+				summary: "What leads to the entry, newest first, as its collection's layout.timeline says",
 				needs: "entries:read",
 				query: { limit: { type: "integer", minimum: 1, maximum: 100, default: 30 } },
-				data: object({ items: list(object({ at: str, field: str, entry: ref("Entry") })), more: bool }),
+				data: object({ items: list(object({ at: str, field: str, entry: ref("Entry") })), more: bool, undated: object({ items: list(ref("Entry")), total: { type: "integer" } }) }),
 			});
 		}
 	}

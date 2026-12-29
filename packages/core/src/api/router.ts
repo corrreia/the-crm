@@ -8,6 +8,7 @@ import { testEmail } from "../email/messages.js";
 import type { InvocationScope } from "../plugins/context.js";
 import { accessOf, type InstalledPlugin } from "../plugins/manager.js";
 import type { EntryUi, PluginManifest } from "../plugins/types.js";
+import { chosenTimeline, timelineField } from "../schema/timeline.js";
 import type { CollectionDef, FieldDef } from "../schema/types.js";
 import type { WorkspaceRuntime } from "../workspace/runtime.js";
 import { isRecord } from "../util.js";
@@ -94,7 +95,7 @@ function fieldView(field: FieldDef) {
 	};
 }
 
-function collectionView(def: CollectionDef) {
+function collectionView(rt: WorkspaceRuntime, def: CollectionDef) {
 	return {
 		slug: def.slug,
 		label: def.label,
@@ -108,28 +109,21 @@ function collectionView(def: CollectionDef) {
 		system: def.system,
 		plugin: def.plugin,
 		sortOrder: def.sortOrder,
-		layout: layoutView(def),
+		layout: layoutView(rt, def),
 		fields: def.fields.map(fieldView),
 	};
 }
 
-/** The stored layout with fields that no longer exist dropped, and the timeline field worked out. */
-function layoutView(def: CollectionDef) {
+/** The stored layout without what no longer exists, and the timeline field worked out. */
+function layoutView(rt: WorkspaceRuntime, def: CollectionDef) {
+	const timeline = chosenTimeline((slug) => rt.schema.get(slug), def);
 	const known = new Set(def.fields.map((f) => f.slug));
 	return {
 		highlights: def.layout.highlights.filter((h) => known.has(h)),
 		panels: def.layout.panels,
 		timelineField: timelineField(def),
+		...(timeline && { timeline }),
 	};
-}
-
-/** The date that places a collection's entries on a customer's timeline: the chosen one, or the first date field. */
-function timelineField(def: CollectionDef): string | null {
-	const dates = def.fields.filter((f) => f.type === "date" || f.type === "datetime");
-	const chosen = def.layout.timelineField;
-	if (chosen === null) return null;
-	if (chosen && dates.some((f) => f.slug === chosen)) return chosen;
-	return (dates.find((f) => f.indexed) ?? dates[0])?.slug ?? null;
 }
 
 function pagesOf(m: PluginManifest) {
@@ -472,7 +466,7 @@ function app(ctx: Ctx) {
 		settings: rt.settings(),
 		email: { ready: rt.mailer.ready(), senders: rt.mailer.senders().map(({ id, email, name }) => ({ id, email, name })) },
 		files: { ready: rt.files.ready(), maxBytes: MAX_FILE_BYTES },
-		collections: rt.schema.list().map(collectionView),
+		collections: rt.schema.list().map((d) => collectionView(rt, d)),
 		plugins: {
 			pages: active.flatMap((p) => pagesOf(p.manifest)),
 			widgets: active.flatMap((p) => widgetsOf(p.manifest)),
@@ -489,32 +483,34 @@ async function schemaRoutes(ctx: Ctx): Promise<Response> {
 	const [, b, c, d, e] = ctx.parts;
 	if (!b && method === "GET") {
 		need(ctx, "entries:read");
-		return ok({ collections: rt.schema.list().map(collectionView) });
+		return ok({ collections: rt.schema.list().map((d) => collectionView(rt, d)) });
 	}
 	if (b !== "collections") throw notFound(ctx);
 	if (c && !d && method === "GET") {
 		need(ctx, "entries:read");
 		const def = rt.schema.require(c);
-		return ok({ ...collectionView(def), input: inputSchema(def, "create") });
+		return ok({ ...collectionView(rt, def), input: inputSchema(def, "create") });
 	}
 	need(ctx, "schema:manage");
 
 	if (!c && method === "POST") {
 		const body = await readJson(request);
-		return ok(collectionView(rt.changeSchema(() => rt.schema.createCollection(body))), 201);
+		return ok(collectionView(rt, rt.changeSchema(() => rt.schema.createCollection(body))), 201);
 	}
 	if (c === "order" && !d && method === "POST") {
 		const { slugs } = await readJson(request);
 		rt.changeSchema(() => rt.schema.reorderCollections(slugs));
-		return ok({ collections: rt.schema.list().map(collectionView) });
+		return ok({ collections: rt.schema.list().map((d) => collectionView(rt, d)) });
 	}
 	if (c && !d) {
 		if (method === "PATCH") {
 			const { layout, ...rest } = await readJson(request);
 			// A layout only changes how pages look: it is not a schema change.
 			let def = layout === undefined ? rt.schema.require(c) : rt.schema.setLayout(c, layout);
+			// Tables made before references were indexed get those indexes once a timeline follows them.
+			if (def.layout.timeline) rt.entries.syncTables();
 			if (Object.keys(rest).length || layout === undefined) def = rt.changeSchema(() => rt.schema.updateCollection(c, rest));
-			return ok(collectionView(def));
+			return ok(collectionView(rt, def));
 		}
 		if (method === "DELETE") {
 			const def = rt.schema.require(c);
@@ -535,7 +531,7 @@ async function schemaRoutes(ctx: Ctx): Promise<Response> {
 		if (e === "order" && method === "POST") {
 			const { slugs } = await readJson(request);
 			rt.changeSchema(() => rt.schema.reorderFields(c, slugs));
-			return ok(collectionView(rt.schema.require(c)));
+			return ok(collectionView(rt, rt.schema.require(c)));
 		}
 		if (e && method === "PATCH") {
 			const body = await readJson(request);
@@ -598,7 +594,8 @@ async function entryRoutes(ctx: Ctx): Promise<Response> {
 		return ok({ alerts: await entryAlerts(rt, collection, id, ctx.principal) });
 	} else if (action === "timeline" && method === "GET") {
 		need(ctx, "entries:read");
-		return ok(await customerTimeline(rt, collection, id, url));
+		const limit = Math.min(100, Math.max(1, Math.floor(Number(url.searchParams.get("limit") ?? 30)) || 30));
+		return ok(rt.entries.timeline(collection, id, limit));
 	}
 	throw notFound(ctx);
 }
@@ -646,32 +643,6 @@ async function entryAlerts(rt: WorkspaceRuntime, collection: string, id: string,
 	});
 	const rank: Record<string, number> = { danger: 0, warning: 1, info: 2, success: 3 };
 	return out.sort((a, b) => rank[a.tone]! - rank[b.tone]!);
-}
-
-/**
- * Everything a customer has, newest first, by each collection's timeline
- * date. No cursor: dates of different collections do not page together, and
- * one customer's records are few, so "more" asks again with a larger limit.
- */
-async function customerTimeline(rt: WorkspaceRuntime, collection: string, id: string, url: URL) {
-	const def = rt.schema.require(collection);
-	if (def.scope !== "customer") throw new CrmError("NOT_FOUND", "Only customers have a timeline", 404);
-	await rt.entries.get(collection, id);
-	const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") ?? 30) || 30));
-	const sources = rt.schema
-		.list()
-		.filter((c) => c.scope === "child")
-		.map((c) => ({ c, field: timelineField(c) }))
-		.filter((s): s is { c: CollectionDef; field: string } => !!s.field);
-	const pages = await Promise.all(
-		sources.map(async ({ c, field }) => {
-			const page = await rt.entries.list(c.slug, { customerId: id, sort: field, order: "desc", limit });
-			const dated = page.items.filter((e) => typeof e.data[field] === "string" && e.data[field]);
-			return { total: page.total, items: dated.map((entry) => ({ at: String(entry.data[field]), field, entry })) };
-		}),
-	);
-	const all = pages.flatMap((p) => p.items).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-	return { items: all.slice(0, limit), more: all.length > limit || pages.some((p) => p.total > limit) };
 }
 
 async function peopleRoutes(ctx: Ctx): Promise<Response> {

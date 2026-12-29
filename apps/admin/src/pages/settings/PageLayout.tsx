@@ -7,7 +7,9 @@ import { useToast } from "../../components/toast";
 import { api } from "../../lib/api";
 import { sortedFields, useApp } from "../../lib/app";
 import { customerTabs, HIDDEN, highlightFields, OVERVIEW, panelKey, placedPanels } from "../../lib/layout";
+import { AppLink } from "../../components/AppLink";
 import type { Collection, CollectionLayout } from "../../lib/types";
+import { TimelineSettings } from "./TimelineSettings";
 
 const MAX_HIGHLIGHTS = 6;
 const OFF = "__off__";
@@ -31,7 +33,7 @@ function Row({ children, index, count, onMove, label }: { children: React.ReactN
 	);
 }
 
-/** How an entry's page shows this collection: highlighted fields, plugin panels, and its place on the timeline. */
+/** How an entry's page shows this collection: highlighted fields, plugin panels, its timeline, and its place on the customer's. */
 export function PageLayoutSettings({ collection }: { collection: Collection }) {
 	const app = useApp();
 	const toast = useToast();
@@ -40,11 +42,13 @@ export function PageLayoutSettings({ collection }: { collection: Collection }) {
 	const isCustomer = collection.scope === "customer";
 	const tabs = isCustomer ? customerTabs(app) : [];
 	const dateFields = fields.filter((f) => f.type === "date" || f.type === "datetime");
+	const customers = app.collections.find((c) => c.scope === "customer");
 
 	const initial = () => ({
 		highlights: collection.layout.highlights,
 		panels: placedPanels(app, collection).map((p) => ({ key: panelKey(p), place: p.place, title: p.title, pluginId: p.pluginId })),
 		timelineField: collection.layout.timelineField,
+		timeline: collection.layout.timeline ?? null,
 	});
 	const [form, setForm] = useState(initial);
 	useEffect(() => setForm(initial()), [collection, app.plugins.panels]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -55,6 +59,8 @@ export function PageLayoutSettings({ collection }: { collection: Collection }) {
 				highlights: form.highlights,
 				panels: form.panels.map(({ key, place }) => ({ key, place })),
 				...(collection.scope === "child" && { timelineField: form.timelineField }),
+				// Elsewhere an empty timeline is no timeline; for customers it is one that shows nothing.
+				timeline: !isCustomer && !form.timeline?.length ? null : form.timeline,
 			};
 			return api<Collection>(`/api/schema/collections/${collection.slug}`, { method: "PATCH", body: { layout } });
 		},
@@ -155,13 +161,23 @@ export function PageLayoutSettings({ collection }: { collection: Collection }) {
 					</div>
 				)}
 
+				<TimelineSettings collection={collection} value={form.timeline} onChange={(timeline) => setForm({ ...form, timeline })} />
+
 				{collection.scope === "child" && (
 					<div className="flex max-w-md flex-col gap-2">
 						<div>
 							<h3 className="text-sm font-medium text-kumo-default">On the customer's timeline</h3>
 							<p className="text-sm text-kumo-subtle">The date that places each {collection.labelSingular.toLowerCase()} on its customer's timeline.</p>
 						</div>
-						{dateFields.length ? (
+						{customers?.layout.timeline ? (
+							<p className="text-sm text-kumo-subtle">
+								Chosen in{" "}
+								<AppLink href={`/settings/collections/${customers.slug}`} className="text-kumo-link hover:underline">
+									{customers.label}
+								</AppLink>
+								, with everything else on that timeline.
+							</p>
+						) : dateFields.length ? (
 							<Select
 								aria-label="Timeline date"
 								className="w-full"

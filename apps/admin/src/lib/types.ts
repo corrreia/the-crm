@@ -74,6 +74,18 @@ export interface CollectionLayout {
 	panels: Array<{ key: string; place: string }>;
 	/** The date that places entries on their customer's timeline; null: not on it. */
 	timelineField: string | null;
+	/** What the timeline on an entry's page is made of. Absent: the default for customers, none elsewhere. */
+	timeline?: TimelineSource[] | null;
+}
+
+/** Entries of one collection on another's timeline. */
+export interface TimelineSource {
+	collection: string;
+	/** From the entry to the page: reference fields, or "customerId" for the customer it belongs to. */
+	path: string[];
+	date: string;
+	/** The date to use while the first is empty. */
+	fallback: string | null;
 }
 
 export interface EntryAlert {
@@ -81,6 +93,13 @@ export interface EntryAlert {
 	title: string;
 	description: string | null;
 	tone: "info" | "success" | "warning" | "danger";
+}
+
+export interface TimelineData {
+	items: TimelineItem[];
+	more: boolean;
+	/** Entries on the timeline that have no date yet; only for a timeline somebody chose. */
+	undated: { items: Entry[]; total: number };
 }
 
 export interface TimelineItem {

@@ -76,7 +76,7 @@ const RETURNS: Record<string, string> = {
 	entries_list: "{ items: Entry[]; total: number; nextCursor?: string }",
 	entries_get: `Entry // with related: Entry & { related: Record<collection, { items: Entry[]; total: number }> }, the customer of a child entry under "customers"`,
 	entries_alerts: '{ alerts: Array<{ pluginId: string; title: string; description: string | null; tone: "danger" | "warning" | "info" | "success" }> }',
-	customer_timeline: "{ items: Array<{ at: string; field: string; entry: Entry }>; more: boolean }",
+	customer_timeline: "{ items: Array<{ at: string; field: string; entry: Entry }>; more: boolean; undated: { items: Entry[]; total: number } }",
 	dashboard: `{ counts: Record<string, number>; recent: Array<${REF}> }`,
 	entries_create: "Entry",
 	entries_update: "Entry",

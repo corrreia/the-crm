@@ -140,8 +140,7 @@ function RelatedSection({ child, customerId, related }: { child: Collection; cus
 
 /**
  * A customer's page when reading: what plugins want an agent to know, the
- * fields that matter, then tabs. The overview is the timeline of everything
- * they have; each other tab is one group of the collections they own, with
+ * fields that matter, then tabs. The overview is their timeline; each other tab is one group of the collections they own, with
  * the plugin panels placed there.
  */
 function CustomerView({
@@ -180,7 +179,7 @@ function CustomerView({
 			{current.id === OVERVIEW ? (
 				<div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
 					<Section title="Timeline">
-						<Timeline customerCollection={collection.slug} customerId={entry.id} />
+						<Timeline collection={collection.slug} id={entry.id} />
 					</Section>
 					<aside className="flex flex-col gap-4">
 						<Section title="Details">
@@ -240,6 +239,7 @@ function EntryEditor({ collection, entry, presetCustomer }: { collection: Collec
 	const invalidateLists = () => {
 		void queryClient.invalidateQueries({ queryKey: ["entries", collection.slug] });
 		void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+		void queryClient.invalidateQueries({ queryKey: ["timeline"] });
 		if (customerId) void queryClient.invalidateQueries({ queryKey: ["entry", customers?.slug, customerId] });
 	};
 
@@ -575,9 +575,16 @@ function EntryEditor({ collection, entry, presetCustomer }: { collection: Collec
 						<AlertStrip collection={collection.slug} id={entry.id} />
 						<Highlights fields={highlightFields(collection)} entry={entry} />
 						<div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-							<Section title="Details">
-								<DetailsList fields={detailFields(collection)} entry={entry} />
-							</Section>
+							<div className="flex min-w-0 flex-col gap-6">
+								<Section title="Details">
+									<DetailsList fields={detailFields(collection)} entry={entry} />
+								</Section>
+								{!trashed && !!collection.layout.timeline?.length && (
+									<Section title="Timeline">
+										<Timeline collection={collection.slug} id={entry.id} />
+									</Section>
+								)}
+							</div>
 							<aside className="flex flex-col gap-4">
 								{customerCard}
 								{panelCards(panels)}

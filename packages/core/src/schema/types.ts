@@ -108,8 +108,7 @@ export type CollectionScope = "customer" | "child" | "global";
 
 /**
  * How an entry's page shows the collection: which fields stand out at the
- * top, where plugin panels go, and the date that places entries on their
- * customer's timeline. Only the app reads it, so changing it is not a
+ * top, where plugin panels go, and what the page's timeline is made of. Only the app reads it, so changing it is not a
  * schema change.
  */
 export interface CollectionLayout {
@@ -123,7 +122,27 @@ export interface CollectionLayout {
 	panels: Array<{ key: string; place: string }>;
 	/** The date field that places entries on their customer's timeline; null keeps them off it. Unset: the first date field. */
 	timelineField?: string | null;
+	/**
+	 * What the timeline on an entry's page is made of, for any collection.
+	 * Unset: customers get everything they own, by each collection's
+	 * timelineField, and other collections have no timeline.
+	 */
+	timeline?: TimelineSource[];
 }
+
+/** Entries of one collection on another's timeline: how they lead to the page, and when they happened. */
+export interface TimelineSource {
+	collection: string;
+	/** From the entry to the page: reference fields, or "customerId" for the customer an entry belongs to. */
+	path: string[];
+	/** The date field that places an entry. */
+	date: string;
+	/** The date field to use while the first is empty. */
+	fallback: string | null;
+}
+
+/** The step of a timeline path that follows no field: the customer a child entry belongs to. No field can be called this. */
+export const BELONGS_TO = "customerId";
 
 export interface CollectionDef {
 	id: string;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { WorkspaceRuntime } from "../src/workspace/runtime.js";
-import { ORIGIN, createChild, createCustomer, createWorkspace } from "./helpers.js";
+import { ORIGIN, createChild, createCustomer, createWorkspace, type TestWorkspace } from "./helpers.js";
 
 describe("schema", () => {
 	it("starts with the base collections", async () => {
@@ -91,6 +91,116 @@ describe("page layout", () => {
 		expect((await t.api("GET", "/schema")).body.data.collections.find((c: { slug: string }) => c.slug === "invoices").layout.timelineField).toBeNull();
 		await t.api("PATCH", "/schema/collections/invoices", { layout: {} });
 		expect((await t.api("GET", "/schema")).body.data.collections.find((c: { slug: string }) => c.slug === "invoices").layout.timelineField).toBe("issued_at");
+	});
+});
+
+describe("timelines", () => {
+	const field = (t: TestWorkspace, collection: string, body: Record<string, unknown>) => t.api("POST", `/schema/collections/${collection}/fields`, body);
+	const global = async (t: TestWorkspace, collection: string, data: Record<string, unknown>) => (await t.api("POST", `/entries/${collection}`, { data })).body.data;
+	const titles = (items: Array<{ entry: { title: string } }>) => items.map((i) => i.entry.title);
+
+	/** A workshop: repairs are done on a vehicle, and the vehicle is a customer's. */
+	async function workshop() {
+		const t = await createWorkspace();
+		await t.api("POST", "/schema/collections", { slug: "vehicles", label: "Vehicles", labelSingular: "Vehicle", scope: "global" });
+		await field(t, "vehicles", { slug: "plate", label: "Plate", type: "text" });
+		await field(t, "vehicles", { slug: "owner", label: "Owner", type: "reference", target: "customers" });
+		await t.api("PATCH", "/schema/collections/vehicles", { titleField: "plate" });
+		await t.api("POST", "/schema/collections", { slug: "repairs", label: "Repairs", labelSingular: "Repair", scope: "global" });
+		await field(t, "repairs", { slug: "what", label: "What", type: "text" });
+		await field(t, "repairs", { slug: "vehicle", label: "Vehicle", type: "reference", target: "vehicles" });
+		await field(t, "repairs", { slug: "booked", label: "Booked", type: "date" });
+		await field(t, "repairs", { slug: "done", label: "Done", type: "date" });
+		await t.api("PATCH", "/schema/collections/repairs", { titleField: "what" });
+		const [ana, rui] = [await createCustomer(t, { name: "Ana" }), await createCustomer(t, { name: "Rui" })];
+		const [van, car, other] = [await global(t, "vehicles", { plate: "VAN", owner: ana.id }), await global(t, "vehicles", { plate: "CAR", owner: ana.id }), await global(t, "vehicles", { plate: "RUI", owner: rui.id })];
+		await global(t, "repairs", { what: "Brakes", vehicle: van.id, booked: "2026-01-01", done: "2026-03-05" });
+		await global(t, "repairs", { what: "Belt", vehicle: van.id, booked: "2027-01-18" });
+		await global(t, "repairs", { what: "Clutch", vehicle: car.id, done: "2026-02-01" });
+		await global(t, "repairs", { what: "Paint", vehicle: car.id });
+		await global(t, "repairs", { what: "Not Ana's", vehicle: other.id, done: "2026-02-02" });
+		return { t, ana, rui, van, car };
+	}
+	const repairs = (path: string[]) => ({ collection: "repairs", path, date: "done", fallback: "booked" });
+
+	it("follows links to any page, by way of an entry in between, with a second date and what has none", async () => {
+		const { t, ana, rui, van, car } = await workshop();
+		const invoice = { collection: "invoices", path: ["customerId"], date: "issued_at", fallback: null };
+		await createChild(t, "invoices", ana.id, { number: "FT 1", issued_at: "2026-02-15" });
+		const version = t.rt.schema.version();
+		expect((await t.api("PATCH", "/schema/collections/customers", { layout: { timeline: [repairs(["vehicle", "owner"]), invoice] } })).body.data.layout.timeline).toEqual([repairs(["vehicle", "owner"]), invoice]);
+		expect(t.rt.schema.version()).toBe(version);
+
+		const { data } = (await t.api("GET", `/entries/customers/${ana.id}/timeline`)).body;
+		expect(data.items.map((i: any) => [i.entry.title, i.at, i.field])).toEqual([
+			["Belt", "2027-01-18", "booked"],
+			["Brakes", "2026-03-05", "done"],
+			["FT 1", "2026-02-15", "issued_at"],
+			["Clutch", "2026-02-01", "done"],
+		]);
+		expect(data).toMatchObject({ more: false, undated: { total: 1, items: [{ title: "Paint" }] } });
+		const short = (await t.api("GET", `/entries/customers/${ana.id}/timeline?limit=2`)).body.data;
+		expect([titles(short.items), short.more]).toEqual([["Belt", "Brakes"], true]);
+
+		expect((await t.api("GET", `/entries/vehicles/${van.id}/timeline`)).status).toBe(404);
+		await t.api("PATCH", "/schema/collections/vehicles", { layout: { timeline: [repairs(["vehicle"])] } });
+		expect(titles((await t.api("GET", `/entries/vehicles/${van.id}/timeline`)).body.data.items)).toEqual(["Belt", "Brakes"]);
+		expect((await t.api("GET", "/openapi.json")).body).toHaveProperty(["paths", "/entries/vehicles/{id}/timeline"]);
+
+		// Links are followed as they are now, and not through the trash.
+		await t.api("PATCH", `/entries/vehicles/${van.id}`, { data: { owner: rui.id } });
+		await t.api("DELETE", `/entries/vehicles/${car.id}`);
+		const after = (await t.api("GET", `/entries/customers/${ana.id}/timeline`)).body.data;
+		expect([titles(after.items), after.undated.total]).toEqual([["FT 1"], 0]);
+		expect(titles((await t.api("GET", `/entries/customers/${rui.id}/timeline`)).body.data.items)).toEqual(["Belt", "Brakes", "Not Ana's"]);
+	});
+
+	it("shows customers everything dated they own until one is chosen, and again after null", async () => {
+		const { t, ana } = await workshop();
+		await createChild(t, "invoices", ana.id, { number: "FT 1", issued_at: "2026-02-15" });
+		await createChild(t, "invoices", ana.id, { number: "FT 2" });
+		const read = async () => (await t.api("GET", `/entries/customers/${ana.id}/timeline`)).body.data;
+		const byDefault = await read();
+		expect([titles(byDefault.items), byDefault.undated]).toEqual([["FT 1"], { items: [], total: 0 }]);
+		await t.api("PATCH", "/schema/collections/customers", { layout: { timeline: [] } });
+		expect((await read()).items).toEqual([]);
+		// An app that sends a layout without the timeline leaves it.
+		expect((await t.api("PATCH", "/schema/collections/customers", { layout: { highlights: ["email"] } })).body.data.layout).toMatchObject({ highlights: ["email"], timeline: [] });
+		expect((await t.api("PATCH", "/schema/collections/customers", { layout: { timeline: null } })).body.data.layout).not.toHaveProperty("timeline");
+		expect(titles((await read()).items)).toEqual(["FT 1"]);
+	});
+
+	it("refuses paths that lead elsewhere, and drops what is deleted later", async () => {
+		const { t, ana } = await workshop();
+		const save = (timeline: unknown) => t.api("PATCH", "/schema/collections/customers", { layout: { timeline } });
+		for (const bad of [
+			[repairs(["vehicle"])],
+			[repairs([])],
+			[repairs(["customerId"])],
+			[repairs(["vehicle", "owner", "owner"])],
+			[{ ...repairs(["vehicle", "owner"]), date: "what" }],
+			[{ ...repairs(["vehicle", "owner"]), fallback: "nope" }],
+			[{ ...repairs(["vehicle", "owner"]), collection: "nope" }],
+			[repairs(["vehicle", "owner"]), repairs(["vehicle", "owner"])],
+			"repairs",
+		])
+			expect((await save(bad)).status, JSON.stringify(bad)).toBe(400);
+
+		await save([repairs(["vehicle", "owner"])]);
+		await t.api("DELETE", "/schema/collections/repairs/fields/done");
+		const { data } = (await t.api("GET", `/entries/customers/${ana.id}/timeline`)).body;
+		expect([titles(data.items), data.undated.total]).toEqual([["Belt", "Brakes"], 2]);
+		await t.api("DELETE", "/schema/collections/repairs/fields/vehicle");
+		expect((await t.api("GET", `/entries/customers/${ana.id}/timeline`)).body.data.items).toEqual([]);
+	});
+
+	it("indexes the references it follows, also in tables made before they were", async () => {
+		const { t, ana } = await workshop();
+		t.rt.db.run(`DROP INDEX "co_repairs__vehicle"`);
+		await t.api("PATCH", "/schema/collections/customers", { layout: { timeline: [repairs(["vehicle", "owner"])] } });
+		const plan = t.rt.db.all(`EXPLAIN QUERY PLAN SELECT * FROM co_repairs WHERE vehicle IN (SELECT id FROM co_vehicles WHERE owner = ?)`, [ana.id]).map((r) => String(r.detail)).join("\n");
+		expect(plan).toContain("co_repairs__vehicle");
+		expect(plan).toContain("co_vehicles__owner");
 	});
 });
 

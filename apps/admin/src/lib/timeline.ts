@@ -34,7 +34,7 @@ export function timelineCandidates(collections: Collection[], page: Collection):
 		const direct = first.filter((s) => s.target === page.slug).map((s) => ({ path: [s.step], label: s.label }));
 		const through = first.flatMap((a) => {
 			const between = collections.find((c) => c.slug === a.target);
-			if (!between || between.slug === page.slug) return [];
+			if (!between) return [];
 			return stepsFrom(between, collections)
 				.filter((b) => b.target === page.slug)
 				.map((b) => ({ path: [a.step, b.step], label: `${a.label} → ${b.label}` }));

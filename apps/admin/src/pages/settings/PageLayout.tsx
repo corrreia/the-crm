@@ -59,8 +59,9 @@ export function PageLayoutSettings({ collection }: { collection: Collection }) {
 				highlights: form.highlights,
 				panels: form.panels.map(({ key, place }) => ({ key, place })),
 				...(collection.scope === "child" && { timelineField: form.timelineField }),
+				// Only an edit is sent, so what the API stored stays as it was.
 				// Elsewhere an empty timeline is no timeline; for customers it is one that shows nothing.
-				timeline: !isCustomer && !form.timeline?.length ? null : form.timeline,
+				...(form.timeline !== (collection.layout.timeline ?? null) && { timeline: !isCustomer && !form.timeline?.length ? null : form.timeline }),
 			};
 			return api<Collection>(`/api/schema/collections/${collection.slug}`, { method: "PATCH", body: { layout } });
 		},

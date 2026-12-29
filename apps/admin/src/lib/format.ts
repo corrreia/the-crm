@@ -47,10 +47,16 @@ export function formatDate(iso: string | null | undefined, settings?: Settings):
 	return applyDateFormat(p.y, p.m, p.d, settings?.dateFormat);
 }
 
-/** Today's date (YYYY-MM-DD) where the workspace is. */
-export function todayIn(settings?: Settings): string {
-	const p = partsIn(new Date(), settings?.timezone);
+/** The day (YYYY-MM-DD) a `date` or `datetime` value falls on where the workspace is; a date is already one. */
+export function dayIn(value: string, settings?: Settings): string {
+	const date = new Date(value);
+	if (value.length === 10 || Number.isNaN(date.getTime())) return value.slice(0, 10);
+	const p = partsIn(date, settings?.timezone);
 	return `${p.y}-${p.m}-${p.d}`;
+}
+
+export function todayIn(settings?: Settings): string {
+	return dayIn(new Date().toISOString(), settings);
 }
 
 const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });

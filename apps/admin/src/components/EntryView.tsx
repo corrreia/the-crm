@@ -1,10 +1,10 @@
 import { Button, cn, LayerCard, SkeletonLine } from "@cloudflare/kumo";
-import { CheckCircleIcon, InfoIcon, WarningCircleIcon, WarningIcon } from "@phosphor-icons/react";
+import { CaretDownIcon, CaretRightIcon, CheckCircleIcon, InfoIcon, WarningCircleIcon, WarningIcon } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../lib/api";
 import { href, listFields, useApp } from "../lib/app";
-import { formatCount, formatDateTime, formatDay, formatMonth, todayIn } from "../lib/format";
+import { dayIn, formatCount, formatDateTime, formatDay, formatMonth, todayIn } from "../lib/format";
 import { iconFor } from "../lib/icons";
 import type { Collection, Entry, EntryAlert, Field, Settings, TimelineData, TimelineItem } from "../lib/types";
 import { AppLink } from "./AppLink";
@@ -129,10 +129,21 @@ function TimelineRow({ item, collection, pageId }: { item: Row; collection: Coll
 	);
 }
 
-/** What leads to an entry: what has no date yet, what is to come, then the past by month, newest first. */
+function TimelineRows({ items, collections, pageId }: { items: Row[]; collections: Map<string, Collection>; pageId: string }) {
+	return (
+		<ol className="relative before:absolute before:bottom-2 before:left-4 before:top-2 before:w-px before:bg-kumo-line">
+			{items.map((item) => (
+				<TimelineRow key={`${item.entry.collection}/${item.entry.id}`} item={item} collection={collections.get(item.entry.collection)} pageId={pageId} />
+			))}
+		</ol>
+	);
+}
+
+/** What leads to an entry: what is to come, then the past by month, newest first, and last, closed, what has no date yet. */
 export function Timeline({ collection, id }: { collection: string; id: string }) {
 	const app = useApp();
 	const [limit, setLimit] = useState(25);
+	const [showUndated, setShowUndated] = useState(false);
 	const timeline = useQuery({
 		queryKey: ["timeline", collection, id, limit],
 		queryFn: () => api<TimelineData>(`/api/entries/${collection}/${encodeURIComponent(id)}/timeline`, { query: { limit } }),
@@ -153,33 +164,46 @@ export function Timeline({ collection, id }: { collection: string; id: string })
 	const byCollection = new Map(app.collections.map((c) => [c.slug, c]));
 	const today = todayIn(app.settings);
 	const months: Array<{ month: string; items: Row[] }> = [];
-	if (undated.total) months.push({ month: `No date · ${formatCount(undated.total)}`, items: undated.items.map((entry) => ({ at: null, field: null, entry })) });
 	for (const item of items) {
-		const month = item.at.slice(0, 10) > today ? "Upcoming" : monthOf(item.at, app.settings);
+		const month = dayIn(item.at, app.settings) > today ? "Upcoming" : monthOf(item.at, app.settings);
 		const last = months[months.length - 1];
 		if (last?.month === month) last.items.push(item);
 		else months.push({ month, items: [item] });
 	}
+	const hiddenUndated = undated.total > undated.items.length;
+	const showMore = (hidden: boolean) => {
+		if (!hidden) return null;
+		if (limit >= 100) return <p className="text-xs text-kumo-subtle">Showing the latest 100.</p>;
+		return (
+			<div>
+				<Button variant="secondary" size="sm" loading={timeline.isFetching} onClick={() => setLimit((l) => Math.min(100, l + 25))}>
+					Show more
+				</Button>
+			</div>
+		);
+	};
 	return (
 		<div className="flex flex-col gap-6">
 			{months.map(({ month, items }) => (
 				<section key={month}>
 					<h3 className="mb-3 text-xs font-medium uppercase tracking-wide text-kumo-subtle">{month}</h3>
-					<ol className="relative before:absolute before:bottom-2 before:left-4 before:top-2 before:w-px before:bg-kumo-line">
-						{items.map((item) => (
-							<TimelineRow key={`${item.entry.collection}/${item.entry.id}`} item={item} collection={byCollection.get(item.entry.collection)} pageId={id} />
-						))}
-					</ol>
+					<TimelineRows items={items} collections={byCollection} pageId={id} />
 				</section>
 			))}
-			{more && limit < 100 && (
-				<div>
-					<Button variant="secondary" size="sm" loading={timeline.isFetching} onClick={() => setLimit((l) => Math.min(100, l + 25))}>
-						Show more
+			{showMore(more)}
+			{undated.total > 0 && (
+				<section className="flex flex-col items-start gap-3">
+					<Button variant="ghost" size="sm" icon={showUndated ? CaretDownIcon : CaretRightIcon} aria-expanded={showUndated} onClick={() => setShowUndated((v) => !v)}>
+						No date · {formatCount(undated.total)}
 					</Button>
-				</div>
+					{showUndated && (
+						<div className="flex w-full flex-col gap-3">
+							<TimelineRows items={undated.items.map((entry) => ({ at: null, field: null, entry }))} collections={byCollection} pageId={id} />
+							{showMore(hiddenUndated)}
+						</div>
+					)}
+				</section>
 			)}
-			{more && limit >= 100 && <p className="text-xs text-kumo-subtle">Showing the latest 100.</p>}
 		</div>
 	);
 }
